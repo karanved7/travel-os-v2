@@ -1,34 +1,36 @@
 // Bucket-list draft trips: lighter plans with tentative dates spread over 2027–2031. Plain data, no side effects.
-// Combined: Ha Long Bay → Vietnam, Victoria Falls → Tanzania, London → Scotland, Capri → Amalfi, Angel Falls → Galápagos.
+// Combined: Ha Long Bay → Vietnam, Victoria Falls → Tanzania, London → Scotland, Angel Falls → Galápagos. Capri moved into Europe Summer 2027 (porto-azores-2027), NZ into aus-nz-2027.
 // Generated once from a spec, then hand-editable.
 export const bucketListTrips = [
   {
     "id": "oman-2027",
-    "name": "Oman Road Trip 2027",
-    "destination": "Muscat, Wadi Shab, Wahiba Sands, Nizwa & Jebel Akhdar, Oman",
+    "name": "Oman Road Trip, New Year 2028",
+    "destination": "Muscat, Wadi Shab, Wahiba Sands & Nizwa, Oman",
     "flag": "🇴🇲",
     "status": "draft",
     "tentative": true,
     "tier": "bucket-list",
     "region": "Medium-haul",
-    "startDate": "2027-12-02",
-    "endDate": "2027-12-06",
+    "startDate": "2027-12-30",
+    "endDate": "2028-01-03",
     "idealNights": 4,
     "bestSeason": "Oct–Mar (cool, 25–30°C). Too hot May–Sep.",
-    "whyTheseDates": "UAE National Day long weekend (2–3 Dec). Short drive or 1 h flight, so a 4-night loop works.",
+    "whyTheseDates": "Moved from National Day (now the NZ & Australia trip) to the New Year long weekend (1 Jan 2028 is a Saturday, so ~2 leave days). Short drive, so it stays easy right after the big December trip.",
     "currency": "OMR",
     "travelers": [
       "Karan",
       "Radhika"
     ],
-    "flights": "Drive from Dubai (~5 h via Hatta/Wajajah border; Oman car insurance needed) or fly DXB–MCT (~1 h, from ~AED 500 return). Rent a 4x4: compulsory for Jebel Akhdar.",
-    "vegNotes": "Easy: Indian restaurants everywhere, Omani dal, mashkak-free veg mezze, dates and kahwa.",
+    "flights": "Drive from Dubai (~5 h via Hatta/Wajajah border; Oman car insurance needed) or fly DXB–MCT (~1 h, from ~AED 500 return). A 4x4 is only needed if you add Jebel Akhdar.",
+    "vegNotes": "Easy: Indian restaurants everywhere, Omani dal, veg mezze, dates and kahwa.",
     "visaNote": "Indian passports with UAE residence: Oman eVisa / visa on arrival for GCC residents, check before driving.",
     "bookingTips": [
-      "Sultan Qaboos Grand Mosque visitor hours ~08:00–11:00, Sat–Thu; dress covered.",
-      "Wadi Shab: swim shoes + dry bag for the cave pool."
+      "Sultan Qaboos Grand Mosque visitor hours ~08:00–11:00, Sat–Thu, dress covered: it is on the drive home on Mon 3 Jan.",
+      "Wadi Shab: swim shoes + dry bag for the cave pool.",
+      "New Year desert camps book out: reserve Wahiba early."
     ],
-    "planText": "# Oman Road Trip 2027\nThu, 2 Dec 2027 (Muscat, stay TBC): Drive Dubai → Muscat (morning) → Mutrah Corniche → Mutrah Souq → Royal Opera House (evening)\nFri, 3 Dec 2027 (Wahiba Sands desert camp, stay TBC): Bimmah Sinkhole swim (08:00) → Wadi Shab hike & cave pool swim → Drive to Wahiba Sands → Dune bashing (sunset)\nSat, 4 Dec 2027 (Nizwa, stay TBC): Desert sunrise walk (early AM) → Wadi Bani Khalid pools → Nizwa Fort → Nizwa Souq (evening)\nSun, 5 Dec 2027 (Jebel Akhdar, stay TBC): Jabrin Castle (09:00) → Misfat al Abriyeen village walk → Drive up Jebel Akhdar (4x4) → Diana's Point (sunset)\nMon, 6 Dec 2027 (Departure): Jebel Akhdar terraced villages walk (early AM) → Sultan Qaboos Grand Mosque (10:00) → Drive/fly home"
+    "planText": "# Oman Road Trip, New Year 2028\nThu, 30 Dec 2027 (Muscat, stay TBC): Drive Dubai → Muscat (07:00) → Mutrah Corniche → Mutrah Souq → Royal Opera House (evening)\nFri, 31 Dec 2027 (Wahiba Sands desert camp, stay TBC): Bimmah Sinkhole swim (08:00) → Wadi Shab hike & cave pool swim → Drive to Wahiba Sands → Dune drive (sunset) → New Year's Eve at camp\nSat, 1 Jan 2028 (Nizwa, stay TBC): Desert sunrise walk (early AM) → Wadi Bani Khalid pools → Nizwa Fort → Nizwa Souq (evening)\nSun, 2 Jan 2028 (Nizwa, stay TBC): Jabrin Castle (09:00) → Misfat al Abriyeen village walk → Bahla Fort viewpoint → Easy evening\nMon, 3 Jan 2028 (Departure): Drive Nizwa → Muscat (07:30) → Sultan Qaboos Grand Mosque (09:00) → Drive home to Dubai via Sohar (~5 h)",
+    "seedVersion": 2
   },
   {
     "id": "kazakhstan-2028",
@@ -229,34 +231,6 @@ export const bucketListTrips = [
     "planText": "# London & Scotland 2029\nSat, 9 Jun 2029 (London South Bank, stay TBC): Land LHR → South Bank walk → London Eye → Westminster & Big Ben (evening)\nSun, 10 Jun 2029 (London South Bank, stay TBC): Changing of the Guard, Buckingham Palace (11:00) → St James's Park → British Museum → Covent Garden\nMon, 11 Jun 2029 (London South Bank, stay TBC): Tower of London (09:00) → Tower Bridge → Borough Market lunch → Sky Garden (sunset)\nTue, 12 Jun 2029 (London South Bank, stay TBC): Natural History Museum (10:00) → V&A → Hyde Park → West End show (evening)\nWed, 13 Jun 2029 (Edinburgh Old Town, stay TBC): LNER train King's Cross → Edinburgh (09:00) → Royal Mile → Calton Hill (sunset)\nThu, 14 Jun 2029 (Edinburgh Old Town, stay TBC): Edinburgh Castle (09:30) → Dean Village → Arthur's Seat walk (sunset)\nFri, 15 Jun 2029 (Fort William, stay TBC): Pick up car → Stirling Castle → Loch Lomond → Glencoe Three Sisters viewpoint → Fort William\nSat, 16 Jun 2029 (Portree, Skye, stay TBC): Glenfinnan Viaduct (10:45 train) → Eilean Donan Castle → Skye Bridge → Portree harbour\nSun, 17 Jun 2029 (Portree, Skye, stay TBC): Old Man of Storr walk (07:00) → Kilt Rock → Quiraing → Portree (evening)\nMon, 18 Jun 2029 (Portree, Skye, stay TBC): Fairy Pools walk (09:00) → Talisker distillery area → Neist Point lighthouse (sunset)\nTue, 19 Jun 2029 (Inverness, stay TBC): Drive to Loch Ness → Urquhart Castle → Inverness riverside (evening)\nWed, 20 Jun 2029 (Departure): Flight INV → LHR → DXB"
   },
   {
-    "id": "capri-amalfi-2029",
-    "name": "Capri & Amalfi Coast 2029",
-    "destination": "Sorrento, Capri & Positano, Italy",
-    "flag": "🇮🇹",
-    "status": "draft",
-    "tentative": true,
-    "tier": "bucket-list",
-    "region": "Europe & Med",
-    "startDate": "2029-09-14",
-    "endDate": "2029-09-19",
-    "idealNights": 5,
-    "bestSeason": "May–Jun and Sep (warm sea, ferries running, fewer day-trippers than Jul–Aug).",
-    "whyTheseDates": "September shoulder season; Capri paired with the Amalfi Coast since they share the Naples gateway.",
-    "currency": "EUR",
-    "travelers": [
-      "Karan",
-      "Radhika"
-    ],
-    "flights": "One stop DXB–NAP (via Rome, Istanbul, Doha) or Emirates to Rome + 1 h 10 train to Naples. ~AED 2,500–3,500 return. Ferries/hydrofoils Sorrento–Capri–Positano.",
-    "vegNotes": "Very easy: pizza, pasta al pomodoro, caprese, lemon everything; \"senza carne\".",
-    "visaNote": "Schengen visa.",
-    "bookingTips": [
-      "Blue Grotto only opens in calm seas; go first thing.",
-      "Path of the Gods: one-way 3 h, start early, bus back from Positano."
-    ],
-    "planText": "# Capri & Amalfi Coast 2029\nFri, 14 Sep 2029 (Sorrento, stay TBC): Land NAP → Transfer to Sorrento → Piazza Tasso → Villa Comunale terrace (sunset)\nSat, 15 Sep 2029 (Capri, stay TBC): Ferry to Capri (08:30) → Blue Grotto (morning) → Monte Solaro chairlift, Anacapri → Piazzetta, Capri town (evening)\nSun, 16 Sep 2029 (Capri, stay TBC): Gardens of Augustus (09:00) → Via Krupp viewpoint → Boat round the island & Faraglioni → Arco Naturale walk (sunset)\nMon, 17 Sep 2029 (Positano, stay TBC): Ferry Capri → Positano → Spiaggia Grande swim → Positano (sunset)\nTue, 18 Sep 2029 (Positano, stay TBC): Path of the Gods hike, Bomerano → Nocelle (08:00) → Amalfi town → Villa Rufolo, Ravello\nWed, 19 Sep 2029 (Departure): Transfer to NAP → Flight to DXB"
-  },
-  {
     "id": "nepal-2029",
     "name": "Nepal 2029",
     "destination": "Kathmandu, Pokhara, Ghandruk & Chitwan, Nepal",
@@ -311,34 +285,6 @@ export const bucketListTrips = [
       "Pick a resort with a good house reef so snorkelling is free daily."
     ],
     "planText": "# Maldives 2029\nSat, 1 Dec 2029 (Resort, stay TBC): Land MLE → Seaplane/speedboat to resort → House reef snorkel → Beach (sunset)\nSun, 2 Dec 2029 (Resort, stay TBC): Sandbank picnic (morning) → Spa → Dolphin cruise (sunset)\nMon, 3 Dec 2029 (Resort, stay TBC): 2-tank dive (Karan, 08:00) / Whale shark snorkel excursion, South Ari → Easy evening\nTue, 4 Dec 2029 (Resort, stay TBC): Lazy beach day → Kayak/paddleboard → Overwater dinner (evening)\nWed, 5 Dec 2029 (Departure): Transfer to MLE → Flight to DXB"
-  },
-  {
-    "id": "new-zealand-2030",
-    "name": "New Zealand 2030",
-    "destination": "Auckland, Rotorua, Queenstown, Wanaka, Mount Cook, Tekapo, Kaikoura & Christchurch",
-    "flag": "🇳🇿",
-    "status": "draft",
-    "tentative": true,
-    "tier": "bucket-list",
-    "region": "Long-haul",
-    "startDate": "2030-02-01",
-    "endDate": "2030-02-17",
-    "idealNights": 16,
-    "bestSeason": "Dec–Mar (summer, 20–25°C, long days); Feb has settled weather and school holidays over.",
-    "whyTheseDates": "Around Eid al-Fitr (~4 Feb 2030, moon-dependent). Self-drive; North Island 4 nights, South Island 10.",
-    "currency": "NZD",
-    "travelers": [
-      "Karan",
-      "Radhika"
-    ],
-    "flights": "Emirates direct DXB–AKL (~16 h), home from Christchurch (one stop). ~AED 5,000–7,000 return. Domestic ROT/AKL → ZQN flight.",
-    "vegNotes": "Easy: NZ cafés are very veg-friendly; ask for vegetarian hāngī at cultural evenings.",
-    "visaNote": "NZ visitor visa for Indian passports (apply ~2–3 months ahead).",
-    "bookingTips": [
-      "Roys Peak (5–6 h, steep) and the Kaikoura whale watch are on separate days.",
-      "Book Hobbiton and Milford Sound cruise ahead; Milford is a long day from Queenstown (consider fly-cruise-fly)."
-    ],
-    "planText": "# New Zealand 2030\nFri, 1 Feb 2030 (In flight): Flight DXB → AKL (overnight)\nSat, 2 Feb 2030 (Auckland, stay TBC): Land AKL → Viaduct Harbour → Sky Tower → Mount Eden (sunset)\nSun, 3 Feb 2030 (Rotorua, stay TBC): Drive to Hobbiton Movie Set (10:00) → Rotorua → Te Puia geysers & cultural evening\nMon, 4 Feb 2030 (Rotorua, stay TBC): Wai-O-Tapu thermal park (Lady Knox geyser 10:15) → Waimangu valley → Redwoods night treewalk\nTue, 5 Feb 2030 (Rotorua, stay TBC): Waitomo glowworm caves day trip (08:00) → Back to Rotorua → Polynesian Spa (evening)\nWed, 6 Feb 2030 (Queenstown, stay TBC): Flight to Queenstown → Waterfront → Skyline gondola (sunset)\nThu, 7 Feb 2030 (Queenstown, stay TBC): Milford Sound day trip + cruise (07:00) → Back in Queenstown (evening)\nFri, 8 Feb 2030 (Queenstown, stay TBC): Glenorchy scenic drive (09:00) → Arrowtown → Gibbston Valley wineries\nSat, 9 Feb 2030 (Wanaka, stay TBC): Crown Range drive → Puzzling World → #ThatWanakaTree → Lake Wanaka (sunset)\nSun, 10 Feb 2030 (Wanaka, stay TBC): Roys Peak hike (04:30, sunrise) → Lakeside rest & swim\nMon, 11 Feb 2030 (Mount Cook village, stay TBC): Lindis Pass drive → Lake Pukaki → Hooker Valley track (sunset)\nTue, 12 Feb 2030 (Lake Tekapo, stay TBC): Tasman Glacier viewpoint (morning) → Church of the Good Shepherd → Mount John dark-sky stargazing (night)\nWed, 13 Feb 2030 (Kaikoura, stay TBC): Drive to Kaikoura (~5 h) → Ohau Point seal colony (evening)\nThu, 14 Feb 2030 (Kaikoura, stay TBC): Whale Watch Kaikoura, sperm whales (07:15) → Kaikoura Peninsula walkway\nFri, 15 Feb 2030 (Christchurch, stay TBC): Drive to Christchurch → Botanic Gardens → Punting on the Avon\nSat, 16 Feb 2030 (Christchurch, stay TBC): Akaroa day trip: Hector's dolphin cruise → Back to Christchurch (evening)\nSun, 17 Feb 2030 (Departure): Flight CHC → DXB"
   },
   {
     "id": "vietnam-2030",

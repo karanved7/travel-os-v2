@@ -72,3 +72,9 @@ test('engine importer (when present) parses every draft planText without errors'
     assert.equal(errors.length, 0, `${t.id}: ${JSON.stringify(errors.slice(0, 3))}`);
   }
 });
+
+test('retired drafts are gone from draftTrips', async () => {
+  const { retiredDraftIds } = await import('../public/data/drafts/index.mjs');
+  assert.ok(Array.isArray(retiredDraftIds));
+  for (const id of retiredDraftIds) assert.ok(!draftTrips.some((t) => t.id === id), `${id} still listed`);
+});
