@@ -126,6 +126,7 @@ function tripDates(t) {
 const icon = {
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   handle: '<svg viewBox="0 0 16 16"><circle cx="5" cy="3" r="1.4"/><circle cx="11" cy="3" r="1.4"/><circle cx="5" cy="8" r="1.4"/><circle cx="11" cy="8" r="1.4"/><circle cx="5" cy="13" r="1.4"/><circle cx="11" cy="13" r="1.4"/></svg>',
+  mapPin: '<svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>',
   route: '<svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8 18h7a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h7"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   map: '<svg viewBox="0 0 24 24"><path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>'
@@ -380,7 +381,7 @@ async function fetchPhoto(q) {
 }
 function thumbHtml(t, item, cls = 'thumb') {
   const ph = photoFor(photoQuery(t, item));
-  return ph ? `<img class="${cls}" src="${esc(ph.u)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />` : '';
+  return ph ? `<img class="${cls}" src="${esc(ph.u)}" alt="" loading="lazy" decoding="async" crossorigin="anonymous" referrerpolicy="no-referrer" />` : '';
 }
 let tasteCache = { key: '', taste: null };
 function taste() {
@@ -437,6 +438,12 @@ function renderNow(t) {
   </div>`;
 }
 
+function renderReshuffle(t, now) {
+  const ideas = E.reshuffleIdeas(t, now, tripWx(t));
+  if (!ideas.length) return '';
+  return `<div class="card reshuffle"><div class="risks-head" style="color:var(--accent)">Smart reshuffle</div>${ideas.map((x) => `<div class="reshuffle-row"><span class="grow">${x.kind === 'swap-days' ? '🔁' : '🧘'} ${esc(x.text)}</span><button class="btn btn-sm btn-primary" data-act="reshuffle" data-kind="${x.kind}" data-a="${x.a || ''}" data-b="${x.b || ''}" data-id="${esc(x.id || '')}" data-to="${x.to || ''}">${x.kind === 'swap-days' ? 'Swap' : 'Move'}</button></div>`).join('')}</div>`;
+}
+
 function renderRisks(risks) {
   if (!risks.length) return '';
   const icon = { checkin: '🎫', deadline: '⏰', 'dive-fly': '✈️', sea: '🌊', 'no-bed': '🛏', overdue: '📋', 'hike-dive': '⚠️', rain: '🌧️' };
@@ -458,7 +465,7 @@ function renderPlan(t) {
   const { upcoming, past } = E.orderedDays(t, now);
   const sea = tripSea(t);
   const risks = E.tripRisks(t, now, tripWx(t), sea);
-  let html = renderRisks(risks) + renderNow(t) + renderTripInfo(t);
+  let html = renderRisks(risks) + renderReshuffle(t, now) + renderNow(t) + renderTripInfo(t);
 
   const open = (t.bookings || []).filter(E.isOpenBooking);
   const riskShowsBookings = risks.some((r) => r.bookingId);
@@ -543,8 +550,7 @@ function renderDay(t, d, status, prevBase, now, wx = {}, tips = [], sea = {}) {
         <div class="grow"><span class="day-date">${esc(E.dayLabel(t, d))}</span> <span class="day-num">Day ${d}</span></div>
         ${wxChip}${pill}
         <button class="icon-btn" data-act="add-stop" data-day="${d}" aria-label="Add a stop" title="Add a stop">${icon.plus}</button>
-        ${stops.length ? `<a class="icon-btn" href="${esc(E.dayRouteUrl(t, d))}" target="_blank" rel="noopener" aria-label="Route this day in Google Maps" title="Route this day">${icon.route}</a>` : ''}
-        ${stops.length ? `<button class="icon-btn" data-act="share-day" data-day="${d}" aria-label="Share this day" title="Share this day">↗︎</button>` : ''}
+        ${stops.length ? `<button class="icon-btn" data-act="day-map" data-day="${d}" aria-label="Map of this day" title="Map of this day">${icon.mapPin}</button>` : ''}
       </div>
       ${sub}${tipHtml}
       <div class="day-body">${rows || '<div class="empty">Nothing planned yet. Tap + or drag an idea here.</div>'}</div>
@@ -772,7 +778,7 @@ function renderPack(t) {
   const wxPack = [...E.weatherPacking(tripWx(t), ws, t).map((x) => ({ ...x, icon: '🌦️' })), ...E.activityPacking(t, ws).map((x) => ({ ...x, icon: '🎒' }))]
     .filter((x, i, all) => all.findIndex((y) => y.text === x.text) === i);
   if (wxPack.length) {
-    html += `<div class="section-label">Your plan and the forecast suggest</div><div class="card">${wxPack.map((x) => `<div class="item"><span style="width:24px;text-align:center">${x.icon}</span><div class="grow"><div class="item-title">${esc(x.text)}</div><div class="item-meta">${esc(x.why)}</div></div><button class="btn btn-sm" data-act="wx-pack" data-text="${esc(x.text)}">+ Add</button></div>`).join('')}</div>`;
+    html += `<div class="section-label">Your plan and the forecast suggest <button data-act="pack-all">Add all ${wxPack.length}</button></div><div class="card">${wxPack.map((x) => `<div class="item"><span style="width:24px;text-align:center">${x.icon}</span><div class="grow"><div class="item-title">${esc(x.text)}</div><div class="item-meta">${esc(x.why)}</div></div><button class="btn btn-sm" data-act="wx-pack" data-text="${esc(x.text)}">+ Add</button></div>`).join('')}</div>`;
   }
   html += `<div class="section-label">For ${esc(t.name)}</div><div class="card">
     ${extras.map((x) => `<div class="item ${x.done ? 'is-done' : ''}">
@@ -993,6 +999,20 @@ function renderMore(t) {
   </div>`;
   const tst = taste();
   html += `<div class="section-label">What the app has learned</div><div class="card card-pad">${tst.notes.length ? `<ul class="pref-list">${tst.notes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><div class="muted small">From ${tst.signals} choices. Scores and suggestions now lean this way, and it goes into every new trip plan.</div>` : `<div class="muted small">Learns from what you tick done, add from Ideas and drag out. ${tst.signals ? `${tst.signals} choice${tst.signals === 1 ? '' : 's'} so far; ` : ''}after a few it starts tuning scores and future trips to you.</div>`}</div>`;
+  {
+    const all = Object.values(t.stops || {}).filter((s) => s.day != null && !s.noMap);
+    const found = all.filter((s) => cachedLL(t, s)).length;
+    const sw = Boolean(navigator.serviceWorker?.controller);
+    const ago = ui.lastSyncAt ? Math.max(0, Math.round((Date.now() - ui.lastSyncAt) / 60000)) : null;
+    const row = (ok, title, sub, btn = '') => `<div class="contact"><span>${ok ? '✅' : '⬜️'}</span><span class="grow"><div><b>${title}</b></div><div class="sub">${sub}</div></span>${btn}</div>`;
+    html += `<div class="section-label">Ready offline</div><div class="card card-pad">
+      ${row(sw, 'App saved on this phone', sw ? 'Opens with no signal' : 'Open the app once online, then reopen it')}
+      ${row(true, 'Plans, bookings and codes', ago == null ? 'Saved on this phone' : `Saved on this phone · synced ${ago < 1 ? 'just now' : `${ago} min ago`}`)}
+      ${row(found === all.length && all.length > 0, `Map pins: ${found}/${all.length} stops`, 'Map tiles you have opened stay saved too', found < all.length ? '<button class="btn btn-sm" data-act="prep-maps">Prepare</button>' : '')}
+      ${row(Object.values(photoCache || {}).some((x) => x?.u), 'Photos', `${Object.values(photoCache || {}).filter((x) => x?.u).length} saved`)}
+      ${row(false, 'Google Maps offline area', 'For turn-by-turn with no signal', `<a class="btn btn-sm" href="https://support.google.com/maps/answer/6291838" target="_blank" rel="noopener">How</a>`)}
+    </div>`;
+  }
   html += `<div class="section-label">Connect</div><div class="card">
     <button class="list-btn" data-act="gmail"><span>✉️</span><span class="grow"><div><b>Import bookings from Gmail</b></div><div class="sub">${prefs.googleClientId ? 'Ready on this phone' : 'One-time Google setup'}</div></span><span class="go">›</span></button>
     <button class="list-btn" data-act="tab" data-tab="pack"><span>📋</span><span class="grow"><div><b>Packing from Google Keep</b></div><div class="sub">Copy the note, then Packing › Paste a list</div></span><span class="go">›</span></button>
@@ -1299,6 +1319,15 @@ document.addEventListener('click', (ev) => {
     case 'bk-delete': closeSheet(); commitTrip(E.deleteBooking(t, id), 'Deleted'); break;
     case 'pack-seg': prefs.packSeg = el.dataset.seg; savePrefs(); render(); break;
     case 'place': placeSheet(id); break;
+    case 'reshuffle': {
+      const before = Object.values(t.stops).map((s) => ({ id: s.id, day: s.day, order: s.order }));
+      const next = el.dataset.kind === 'swap-days'
+        ? E.swapDays(t, Number(el.dataset.a), Number(el.dataset.b), who())
+        : E.moveStop(t, el.dataset.id, Number(el.dataset.to), who());
+      commitTrip(next);
+      offerUndo(el.dataset.kind === 'swap-days' ? 'Days swapped' : 'Stop moved', { tripId: t.id, places: before.filter((p) => next.stops[p.id]?.day !== p.day) });
+      break;
+    }
     case 'swap-idea': {
       const other = el.dataset.other;
       const undo = { tripId: t.id, places: [id, other].map((x) => ({ id: x, day: t.stops[x].day, order: t.stops[x].order })) };
@@ -1359,6 +1388,8 @@ document.addEventListener('click', (ev) => {
       break;
     }
     case 'day-budget': dayBudgetSheet(Number(el.dataset.day)); break;
+    case 'day-map': mapSheet(Number(el.dataset.day)); break;
+    case 'prep-maps': prepareMaps(); break;
     case 'share-day': {
       const text = E.dayShareText(t, Number(el.dataset.day));
       if (navigator.share) navigator.share({ text }).catch(() => {});
@@ -1392,6 +1423,13 @@ document.addEventListener('click', (ev) => {
     case 'gmail-scan': gmailScan(); break;
     case 'gmail-add': gmailAdd(); break;
     case 'wx-pack': commitTrip(E.addExtra(t, el.dataset.text, who()), 'Added to packing'); break;
+    case 'pack-all': {
+      let next = t;
+      const items = [...E.weatherPacking(tripWx(t), ws, t), ...E.activityPacking(t, ws)].map((x) => x.text).filter((x, i, all) => all.indexOf(x) === i);
+      items.forEach((text, i) => { next = E.addExtra(next, text, who(), Date.now() + i); });
+      commitTrip(next, `Added ${items.length} to packing`);
+      break;
+    }
     case 'kit-seg': prefs.kitSeg = el.dataset.seg; savePrefs(); render(); break;
     case 'spend-edit': spendSheet(id); break;
     case 'spend-cat':
@@ -1775,6 +1813,100 @@ function endDrag(cancelled = false) {
   } else if (ui.needsRender) {
     render();
   }
+}
+
+// ------------------------------------------------------------------ day map (Leaflet + OpenStreetMap)
+// Stops are found once with OpenStreetMap's geocoder (1 request a second, as its rules ask) and kept on
+// this phone; map tiles you have seen are kept by the service worker, so an opened day works offline.
+const GEO_KEY = 'travel_os_geo_v1';
+let geoCache = (() => { try { return JSON.parse(localStorage.getItem(GEO_KEY) || '{}'); } catch { return {}; } })();
+let geoQueue = Promise.resolve();
+const geoQuery = (t, s) => `${String(s.place || s.title).split(':')[0].split(' (')[0].trim()}, ${t.mapArea || t.destination || ''}`;
+function cachedLL(t, s) { return s.ll || geoCache[geoQuery(t, s)] || null; }
+function geocodeStop(t, s) {
+  if (s.ll) return Promise.resolve(s.ll);
+  const q = geoQuery(t, s);
+  if (q in geoCache) return Promise.resolve(geoCache[q]);
+  if (!navigator.onLine) return Promise.resolve(null);
+  const run = async () => {
+    if (q in geoCache) return geoCache[q];
+    const g = t.geo;
+    const box = g ? `&viewbox=${g.lon - 1.2},${g.lat + 1.2},${g.lon + 1.2},${g.lat - 1.2}&bounded=1` : '';
+    const ask = async (text) => {
+      await new Promise((r) => setTimeout(r, 1100));
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=en&q=${encodeURIComponent(text)}${box}`);
+      const j = r.ok ? await r.json() : [];
+      return j?.[0] ? [Number(j[0].lat), Number(j[0].lon)] : null;
+    };
+    let ll = null;
+    try {
+      ll = await ask(q);
+      if (!ll && s.place) ll = await ask(`${String(s.title).split(':')[0].split(' (')[0]}, ${t.mapArea || t.destination || ''}`);
+    } catch { return null; }
+    geoCache[q] = ll;
+    try { localStorage.setItem(GEO_KEY, JSON.stringify(geoCache)); } catch { /* full */ }
+    return ll;
+  };
+  const p = geoQueue.then(run, run);
+  geoQueue = p.catch(() => null);
+  return p;
+}
+let leafletLoading = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (leafletLoading) return leafletLoading;
+  leafletLoading = new Promise((resolve, reject) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet'; css.href = '/vendor/leaflet/leaflet.css';
+    document.head.appendChild(css);
+    const sc = document.createElement('script');
+    sc.src = '/vendor/leaflet/leaflet.js';
+    sc.onload = resolve; sc.onerror = () => { leafletLoading = null; reject(new Error('map failed to load')); };
+    document.head.appendChild(sc);
+  });
+  return leafletLoading;
+}
+async function mapSheet(d) {
+  const t = trip();
+  const stops = E.dayStops(t, d).filter((s) => !s.noMap);
+  const legs = E.dayLegs(t, d);
+  openSheet(`<h2>${esc(E.dayLabel(t, d))} · Day ${d}</h2>
+    <div id="day-map" class="day-map"><div class="muted small" style="padding:12px">Loading map…</div></div>
+    <ol class="map-list">${stops.map((s, i) => `<li data-ml="${esc(s.id)}"><span class="map-num">${i + 1}</span><span class="grow"><b>${esc(s.title)}</b>${s.time ? ` <span class="muted small">${esc(s.time)}</span>` : ''}${legs[s.id] ? `<div class="muted small">~${legs[s.id].min} min ${esc(legs[s.id].how)} from the stop before</div>` : ''}</span><span class="map-state muted small">${cachedLL(t, s) ? '' : '…'}</span></li>`).join('')}</ol>
+    <div class="actions"><a class="btn btn-primary" href="${esc(E.dayRouteUrl(t, d))}" target="_blank" rel="noopener">Navigate in Google Maps</a><button class="btn" data-act="share-day" data-day="${d}">Share day</button></div>
+    <p class="muted small">Map data © OpenStreetMap contributors. A map you open once stays on this phone for no-signal use.</p>`, `map:${d}`);
+  try { await loadLeaflet(); } catch { $('#day-map').innerHTML = '<div class="muted small" style="padding:12px">The map needs one online visit first.</div>'; return; }
+  const el = $('#day-map');
+  if (!el || ui.sheet !== `map:${d}`) return;
+  el.innerHTML = '';
+  const L = window.L;
+  const map = L.map(el, { zoomControl: false }).setView(t.geo ? [t.geo.lat, t.geo.lon] : [20, 0], t.geo ? 11 : 2);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, crossOrigin: true, attribution: '© OpenStreetMap' }).addTo(map);
+  setTimeout(() => map.invalidateSize(), 250);
+  const pts = [];
+  const line = L.polyline([], { color: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#0d9488', weight: 3, dashArray: '6 6' }).addTo(map);
+  for (const [i, s] of stops.entries()) {
+    const ll = await geocodeStop(t, s);
+    if (ui.sheet !== `map:${d}`) return;
+    const row = document.querySelector(`[data-ml="${CSS.escape(s.id)}"] .map-state`);
+    if (row) row.textContent = ll ? '' : 'not found';
+    if (!ll) continue;
+    pts.push(ll);
+    L.marker(ll, { icon: L.divIcon({ className: 'map-pin', html: `<span>${i + 1}</span>`, iconSize: [26, 26], iconAnchor: [13, 13] }) }).addTo(map).bindPopup(esc(s.title));
+    line.setLatLngs(pts);
+    if (pts.length === 1) map.setView(ll, 13); else map.fitBounds(pts, { padding: [28, 28], maxZoom: 14 });
+  }
+}
+async function prepareMaps() {
+  const t = trip();
+  const all = Object.values(t.stops || {}).filter((s) => s.day != null && !s.noMap);
+  const todo = all.filter((s) => !cachedLL(t, s));
+  if (!todo.length) { toast('Every stop is already on the map'); return; }
+  if (!navigator.onLine) { toast('Needs a connection once'); return; }
+  toast(`Finding ${todo.length} places (about ${Math.ceil(todo.length * 1.2)} s)…`);
+  for (const s of todo) await geocodeStop(t, s);
+  toast('Maps ready for offline');
+  softRender();
 }
 
 // ------------------------------------------------------------------ Gmail import (read-only, on this phone)

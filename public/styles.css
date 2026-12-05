@@ -410,3 +410,15 @@ ol.setup li { margin-bottom: 6px; }
 .now-bits { margin-top: 6px; font-size: 13px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .now-bits .dot { color: var(--muted); }
 .now-tip { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+
+/* Smart reshuffle */
+.reshuffle { border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); overflow: hidden; }
+.reshuffle-row { display: flex; gap: 10px; align-items: center; padding: 8px 14px 10px; font-size: 14px; border-top: 1px solid var(--line-2); }
+.reshuffle-row:first-of-type { border-top: 0; }
+
+/* Day map */
+.day-map { height: 52vh; min-height: 280px; border-radius: 14px; overflow: hidden; background: var(--line-2); margin: 6px 0 10px; }
+.map-pin { background: var(--accent); color: #fff; border-radius: 50%; display: grid; place-items: center; font: 700 12px/1 system-ui, sans-serif; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.map-list { list-style: none; padding: 0; margin: 0 0 8px; }
+.map-list li { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-top: 1px solid var(--line-2); font-size: 14px; }
+.map-num { flex: 0 0 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }

@@ -706,3 +706,22 @@ test('round 6: flights, check-in, rough sea, now/next, activity packing, share t
   assert.ok(m[3].waveMax > 0.9);
   assert.ok(E.marineUrl(t, t.geo, '2026-12-05').includes('sea_level_height_msl'));
 });
+
+test('round 7: smart reshuffle, swap days, trip types', () => {
+  const t = createKrabi2026Trip();
+  const wx = {};
+  for (let d = 1; d <= 14; d++) wx[d] = { rain: 15 };
+  const hongDay = Object.values(t.stops).find((s) => /^Hong Island/.test(s.title)).day;
+  wx[hongDay] = { rain: 85 };
+  const ideas = E.reshuffleIdeas(t, '2026-12-05', wx);
+  const swap = ideas.find((x) => x.kind === 'swap-days');
+  assert.ok(swap && swap.a === hongDay, JSON.stringify(ideas));
+  const swapped = E.swapDays(t, swap.a, swap.b, 'Radhika', NOW);
+  assert.ok(Object.values(swapped.stops).some((s) => /^Hong Island/.test(s.title) && s.day === swap.b));
+  // fixed bookings never move: no swap proposed into the ferry day or a dive day
+  for (const x of ideas) for (const d of [x.a, x.b].filter(Boolean)) assert.ok(!E.dayStops(t, d).some((s) => /Ferry|Scuba|arrival/i.test(s.title)));
+  // a dry forecast proposes nothing
+  const dry = {}; for (let d = 1; d <= 14; d++) dry[d] = { rain: 10 };
+  assert.equal(E.reshuffleIdeas(t, '2026-12-05', dry).filter((x) => x.kind === 'swap-days').length, 0);
+  assert.ok(E.tripTypes(t).includes('beach'));
+});

@@ -1150,6 +1150,66 @@ export function weatherPacking(wx, ws, trip) {
   return out;
 }
 
+// ---------------------------------------------------------------- smart reshuffle
+const FIXED_STOP = /arrival|flight|airport|check[ -]?in|ferry|speedboat|see .* off|leave for|departure|scuba|\bdives?\b|nomads|transfer/i;
+const OUTDOOR_STOP = /island|tour|beach|hike|viewpoint|kayak|climb|lagoon|snorkel|boat|sunrise|trail|crest|rafting|atv|falls/i;
+const stopLoad = (s) => {
+  const e = Number(s.score?.effort) || 0;
+  const m = String(s.time || '').match(/^(\d{1,2}):/);
+  return (e >= 4 ? e : 0) + (m && Number(m[1]) < 6 ? 3 : 0);
+};
+export function dayLoad(trip, d) { return dayStops(trip, d).filter((s) => !s.done).reduce((a, s) => a + stopLoad(s), 0); }
+const movableDay = (trip, d) => {
+  const base = String(trip.days?.[d]?.base || '');
+  return !base.includes('→') && !/flies|departure/i.test(base) && !dayStops(trip, d).some((s) => FIXED_STOP.test(s.title));
+};
+
+/**
+ * One-tap fixes for a wet or over-full day: swap two days' plans when one is much drier,
+ * or move the least important hard stop to a light day. Only days without fixed bookings move.
+ */
+export function reshuffleIdeas(trip, todayYmd, wx = {}) {
+  const n = tripDayCount(trip);
+  const out = [];
+  const upcoming = [];
+  for (let d = 1; d <= n; d++) if (dayYmd(trip, d) > todayYmd) upcoming.push(d);
+  // Wet day with outdoor plans → swap with a drier movable day.
+  for (const d of upcoming) {
+    const w = wx[d];
+    if (!(w?.rain >= 60) || !movableDay(trip, d)) continue;
+    const outdoor = dayStops(trip, d).find((s) => !s.done && OUTDOOR_STOP.test(s.title));
+    if (!outdoor) continue;
+    const best = upcoming.filter((e) => e !== d && wx[e] && wx[e].rain <= w.rain - 30 && movableDay(trip, e))
+      .sort((a, b) => wx[a].rain - wx[b].rain || Math.abs(a - d) - Math.abs(b - d))[0];
+    if (!best) continue;
+    out.push({ kind: 'swap-days', a: d, b: best, text: `${dayLabel(trip, d)} looks wet (${w.rain}%) for ${outdoor.title.split(':')[0]}. ${dayLabel(trip, best)} is drier (${wx[best].rain}%): swap the two days?` });
+  }
+  // Over-full day → move its least important hard stop to the lightest movable day.
+  for (const d of upcoming) {
+    if (dayLoad(trip, d) < 9) continue;
+    const hard = dayStops(trip, d).filter((s) => !s.done && stopLoad(s) > 0 && !FIXED_STOP.test(s.title))
+      .sort((a, b) => (Number(a.score?.must) || 0) - (Number(b.score?.must) || 0))[0];
+    if (!hard) continue;
+    const light = upcoming.filter((e) => e !== d && movableDay(trip, e) && dayLoad(trip, e) + stopLoad(hard) <= 8
+      && (!hard.zone || dayStops(trip, e).some((s) => s.zone === hard.zone)))
+      .sort((a, b) => dayLoad(trip, a) - dayLoad(trip, b) || Math.abs(a - d) - Math.abs(b - d))[0];
+    if (!light) continue;
+    out.push({ kind: 'move-stop', id: hard.id, to: light, from: d, text: `${dayLabel(trip, d)} is a heavy day. Move ${hard.title.split(':')[0]} to ${dayLabel(trip, light)}, which is lighter?` });
+  }
+  return out.slice(0, 2);
+}
+
+/** Swaps the open, movable stops of two days (done stops and fixed bookings stay put). */
+export function swapDays(trip, a, b, actor = 'Karan', ts = Date.now()) {
+  const next = structuredClone(trip);
+  for (const s of Object.values(next.stops || {})) {
+    if (s.done || FIXED_STOP.test(s.title)) continue;
+    if (s.day === a) { s.day = b; stamp(s, actor, ts); }
+    else if (s.day === b) { s.day = a; stamp(s, actor, ts); }
+  }
+  return next;
+}
+
 /** What the planned activities need, minus what is already on the lists. */
 export function activityPacking(trip, ws) {
   const have = [...(ws?.corePackingList || []), ...(trip?.packingExtras || [])].map((x) => String(x.text).toLowerCase()).join(' | ');
@@ -1167,7 +1227,33 @@ export function activityPacking(trip, ws) {
   add(/kayak|mangrove|sunrise|jungle|emerald/i, 'Insect repellent', 'Mangroves and forest at dawn', /repellent|mosquito|deet|odomos/);
   add(/sunrise/i, 'Head torch / phone torch', 'Dark walk up before sunrise', /torch|headlamp|flashlight/);
   add(/temple|wat |mosque|church|cathedral/i, 'Scarf or cover for shoulders and knees', 'Temple and mosque dress codes', /scarf|sarong|shawl|cover/);
+  // By trip type: beach, cold, city, desert.
+  const types = tripTypes(trip);
+  const typeAdd = (type, item, why, haveRe) => { if (types.includes(type) && !haveRe.test(have) && !out.some((o) => o.text === item)) out.push({ text: item, why }); };
+  typeAdd('beach', 'Swimwear ×2 + beach cover-up', 'Beach trip', /swim|bikini|trunks/);
+  typeAdd('beach', 'After-sun / aloe gel', 'Beach trip', /after.?sun|aloe/);
+  typeAdd('cold', 'Thermal base layer', `Cold: ${trip.name} in ${MON[Number(String(trip.startDate).slice(5, 7)) - 1] || ''}`, /thermal|base layer/);
+  typeAdd('cold', 'Warm jacket, gloves and beanie', `Cold: ${trip.name} in ${MON[Number(String(trip.startDate).slice(5, 7)) - 1] || ''}`, /jacket|coat|puffer|gloves|beanie/);
+  typeAdd('city', 'Cross-body anti-theft bag', 'City days and crowds', /cross.?body|anti.?theft|sling/);
+  typeAdd('desert', 'Light long sleeves + sun scarf', 'Desert sun', /long sleeve|sun scarf|shemagh/);
   return out;
+}
+
+/** What kind of trip this is, from where it is, when, and what is planned. */
+export function tripTypes(trip) {
+  const text = liveStops(trip).map((s) => s.title).join(' | ');
+  const lat = Number(trip?.geo?.lat);
+  const month = Number(String(trip?.startDate || '').slice(5, 7));
+  const types = [];
+  if (/beach|island|snorkel|lagoon|bay\b|swim/i.test(text)) types.push('beach');
+  if (Number.isFinite(lat) && month) {
+    const winterN = month >= 11 || month <= 3;
+    const winterS = month >= 5 && month <= 9;
+    if ((lat >= 35 && winterN) || (lat <= -35 && winterS) || Math.abs(lat) >= 58) types.push('cold');
+  }
+  if (/old town|museum|market|bazaar|cathedral|palace|walking street|city/i.test(text)) types.push('city');
+  if (/desert|dune|wadi|sahara|wahiba/i.test(text)) types.push('desert');
+  return types;
 }
 
 /** A day as plain text for WhatsApp: times, stops, stay and the Maps route. */

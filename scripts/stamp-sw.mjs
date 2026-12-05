@@ -15,7 +15,11 @@ export function shellFiles() {
     for (const name of fs.readdirSync(dir).sort()) {
       const full = path.join(dir, name);
       if (fs.statSync(full).isDirectory()) walk(full);
-      else if (/\.(mjs|css|html|svg|webmanifest)$/.test(name)) out.push('/' + path.relative(pub, full).split(path.sep).join('/'));
+      else {
+        const rel = '/' + path.relative(pub, full).split(path.sep).join('/');
+        // App files, plus vendored libraries (Leaflet js/png) so maps open offline too.
+        if (/\.(mjs|css|html|svg|webmanifest)$/.test(name) || (rel.startsWith('/vendor/') && /\.(js|png)$/.test(name))) out.push(rel);
+      }
     }
   };
   walk(pub);

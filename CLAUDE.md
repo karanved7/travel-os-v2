@@ -17,6 +17,7 @@
 - `public/data/drafts/` — future trip ideas (`draftTrips`); `public/data/seeds.mjs` turns every idea into a real tentative trip (`getSeedTrips`, used by server and phone). Bump a seed's `seedVersion` to push a changed plan to the live copy once (`upgradeSeedTrips`).
 - `public/lib/engine.mjs` — pure engine: plan-text importer (`parsePlanText`, `applyPlanToTrip`, `createTripFromPlan`, `tripToPlanText`), stop moves (`swapStops`, `moveStop`), merge, digest, packing/todos, booking email parser, day brief, Google Maps route.
 - `public/app.mjs` — UI: Plan (today first, finished days grey at bottom, drag and drop), Stays, To-do/Packing, Kit, More.
+- `public/vendor/leaflet/` — vendored Leaflet 1.9.4 (BSD-2) for the per-day map; cached in the offline shell. OSM tiles and Wikimedia photos are runtime-cached by the service worker.
 - `functions/api/` — `sync.js` (GET seeds/returns, POST merges), `events.js` (poll by revision).
 - `scripts/deploy-cloudflare.mjs` — KV provisioning + Pages deploy.
 
