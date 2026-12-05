@@ -8,13 +8,13 @@
 
 ## Data model (schema v4)
 - Workspace: `{ schemaVersion: 4, revision, trips, deletedTripIds, corePackingList, deletedCorePackingIds, preferences }`.
-- Trip: `stops` map where each stop carries its own place `{ day: n | null (Ideas pool), order }`, plus `days[n].base`, `bookings`, `todos`, `packingExtras`, `expenses` (spend tracker, Kit tab > Spend), `vegZones`, `chefCards`, `emergency`, `currencyRates`.
+- Trip: `stops` map where each stop carries its own place `{ day: n | null (Ideas pool), order }`, plus `days[n].base`, `bookings`, `todos`, `packingExtras`, `expenses` (spend tracker, Kit tab > Spend), `places` (Eat & drink: food/bars), stop/place `score` {must, reviews, touristy, effort, cost} folded by `fitScore`, `tentative` + `draft` for trip ideas, `vegZones`, `chefCards`, `emergency`, `currencyRates`.
 - Merge = per-item last-write-wins on `updatedAt` with tombstone lists (`deletedStopIds`, etc.), so two phones never duplicate or lose a stop.
 - Seed stop ids must be deterministic (`idFor` in `createTripFromPlan`) and seed timestamps must be in the past, or phone and server seeds diverge.
 
 ## Directory Map
 - `public/data/krabi-2026.mjs`, `baku-2027.mjs`, `antalya-2027.mjs` — trip seeds, written as plan text and built with the importer.
-- `public/data/drafts/` — future trip ideas (owned by the drafts work; `draftTrips` export).
+- `public/data/drafts/` — future trip ideas (`draftTrips`); `public/data/seeds.mjs` turns every idea into a real tentative trip (`getSeedTrips`, used by server and phone). Bump a seed's `seedVersion` to push a changed plan to the live copy once (`upgradeSeedTrips`).
 - `public/lib/engine.mjs` — pure engine: plan-text importer (`parsePlanText`, `applyPlanToTrip`, `createTripFromPlan`, `tripToPlanText`), stop moves (`swapStops`, `moveStop`), merge, digest, packing/todos, booking email parser, day brief, Google Maps route.
 - `public/app.mjs` — UI: Plan (today first, finished days grey at bottom, drag and drop), Stays, To-do/Packing, Kit, More.
 - `functions/api/` — `sync.js` (GET seeds/returns, POST merges), `events.js` (poll by revision).

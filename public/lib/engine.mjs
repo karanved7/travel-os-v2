@@ -228,6 +228,7 @@ export function updateStop(trip, id, patch = {}, actor = 'Karan', ts = Date.now(
     if (patch[k] !== undefined) s[k] = String(patch[k] ?? '').trim();
   }
   if (patch.time !== undefined) s.time = normTime(patch.time);
+  if (patch.score !== undefined) s.score = patch.score ? { ...(s.score || {}), ...patch.score } : null;
   if (!s.title) return trip;
   stamp(s, actor, ts);
   return next;
@@ -442,6 +443,56 @@ export const deleteExtra = (trip, id) => deleteFromList(trip, 'packingExtras', '
 export const toggleTodo = (trip, id, actor = 'Karan', ts = Date.now()) => toggleInList(trip, 'todos', id, actor, ts);
 export const addTodo = (trip, { text, due = '' }, actor = 'Karan', ts = Date.now()) => addToList(trip, 'todos', 'td', { text, due }, actor, ts);
 export const deleteTodo = (trip, id) => deleteFromList(trip, 'todos', 'deletedTodoIds', id);
+
+// ---------------------------------------------------------------- time zones by flag
+export const FLAG_TZ = {
+  '🇹🇭': 'Asia/Bangkok', '🇦🇿': 'Asia/Baku', '🇹🇷': 'Europe/Istanbul', '🇵🇹': 'Europe/Lisbon', '🇭🇷': 'Europe/Zagreb', '🇴🇲': 'Asia/Muscat',
+  '🇵🇭': 'Asia/Manila', '🇰🇿': 'Asia/Almaty', '🇳🇴': 'Europe/Oslo', '🇨🇿': 'Europe/Prague', '🇯🇵': 'Asia/Tokyo', '🇱🇰': 'Asia/Colombo',
+  '🇮🇩': 'Asia/Makassar', '🇬🇧': 'Europe/London', '🇮🇹': 'Europe/Rome', '🇳🇵': 'Asia/Kathmandu', '🇲🇻': 'Indian/Maldives', '🇳🇿': 'Pacific/Auckland',
+  '🇻🇳': 'Asia/Ho_Chi_Minh', '🇹🇿': 'Africa/Dar_es_Salaam', '🇨🇦': 'America/Toronto', '🇧🇧': 'America/Barbados', '🇪🇹': 'Africa/Addis_Ababa',
+  '🇪🇨': 'America/Guayaquil', '🇦🇪': 'Asia/Dubai', '🇮🇳': 'Asia/Kolkata', '🇫🇷': 'Europe/Paris', '🇪🇸': 'Europe/Madrid', '🇬🇷': 'Europe/Athens'
+};
+export const tzForFlag = (flag) => FLAG_TZ[flag] || 'UTC';
+
+// ---------------------------------------------------------------- scores
+// Each stop / place may carry score: { must 1–5, reviews ★ (approx. public rating), touristy 1–5,
+// effort 1–5 (5 = very tiring), cost 1–4 }. fitScore folds them into one 0–10 number that
+// favours must-dos and good reviews, and leans away from crowds, hard effort and high cost.
+export const SCORE_DIMS = [
+  { key: 'must', label: 'Must-do', max: 5 },
+  { key: 'reviews', label: 'Reviews', max: 5, step: 0.1 },
+  { key: 'touristy', label: 'Touristy', max: 5 },
+  { key: 'effort', label: 'Effort', max: 5 },
+  { key: 'cost', label: 'Cost', max: 4 }
+];
+export function fitScore(score) {
+  if (!score || !(Number(score.must) > 0)) return null;
+  const n = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
+  const must = n(score.must, 3) / 5;
+  const rev = Math.max(0, Math.min(1, (n(score.reviews, 4.3) - 3.5) / 1.4));
+  const calm = (5 - n(score.touristy, 3)) / 4;
+  const easy = (5 - n(score.effort, 2)) / 4;
+  const cheap = (4 - n(score.cost, 2)) / 3;
+  return Math.round((must * 4.5 + rev * 2.5 + calm * 1 + easy * 1 + cheap * 1) * 10) / 10;
+}
+
+// ---------------------------------------------------------------- eat & drink
+export function upsertPlace(trip, place, actor = 'Karan', ts = Date.now()) {
+  const next = structuredClone(trip);
+  next.places = Array.isArray(next.places) ? next.places : [];
+  const id = place.id || newId('pl', ts);
+  const idx = next.places.findIndex((x) => x.id === id);
+  const rec = stamp({ kind: 'food', name: '', area: '', dishes: '', note: '', ...(idx >= 0 ? next.places[idx] : {}), ...place, id }, actor, ts);
+  if (!String(rec.name).trim()) return trip;
+  if (idx >= 0) next.places[idx] = rec; else next.places.push(rec);
+  return next;
+}
+export const deletePlace = (trip, id) => deleteFromList(trip, 'places', 'deletedPlaceIds', id);
+export function placesByKind(trip) {
+  const byFit = (a, b) => (fitScore(b.score) ?? -1) - (fitScore(a.score) ?? -1) || String(a.name).localeCompare(String(b.name));
+  const all = [...(trip?.places || [])];
+  return { food: all.filter((x) => x.kind !== 'bar').sort(byFit), bar: all.filter((x) => x.kind === 'bar').sort(byFit) };
+}
 
 // ---------------------------------------------------------------- spend
 export const SPEND_CATEGORIES = [
@@ -1138,7 +1189,7 @@ export function refreshSeedTrip(stored, fresh, ts = Date.now()) {
     if (!cur || (untouched(cur) && !same(cur, f))) out.days[k] = stampSeed(f);
   }
 
-  for (const [list, tomb] of [['bookings', 'deletedBookingIds'], ['todos', 'deletedTodoIds'], ['packingExtras', 'deletedPackingExtraIds']]) {
+  for (const [list, tomb] of [['bookings', 'deletedBookingIds'], ['todos', 'deletedTodoIds'], ['packingExtras', 'deletedPackingExtraIds'], ['places', 'deletedPlaceIds']]) {
     const dead = new Set(out[tomb] || []);
     const freshById = new Map((fresh[list] || []).map((x) => [x.id, x]));
     const next = [];
@@ -1164,8 +1215,14 @@ export function upgradeSeedTrips(ws, seedTrips = [], ts = Date.now()) {
   let changed = false;
   const next = structuredClone(ws);
   for (const seed of seedTrips) {
+    if ((next.deletedTripIds || []).includes(seed.id)) continue;
     const cur = next.trips?.[seed.id];
-    if (!cur || (next.deletedTripIds || []).includes(seed.id)) continue;
+    if (!cur) {
+      // A seed trip that is new in the code (e.g. a trip idea): add it once.
+      next.trips[seed.id] = { ...structuredClone(seed), updatedAt: Math.max(seed.updatedAt || 0, ts) };
+      changed = true;
+      continue;
+    }
     if ((seed.seedVersion || 0) > (cur.seedVersion || 0)) {
       next.trips[seed.id] = refreshSeedTrip(cur, seed, ts);
       changed = true;
@@ -1202,7 +1259,7 @@ function mergeList(curArr = [], incArr = [], dead = new Set()) {
 }
 
 const TRIP_META_KEYS = ['name', 'destination', 'mapArea', 'flag', 'startDate', 'endDate', 'timezone', 'currency',
-  'currencyRates', 'budgetAed', 'geo', 'seedVersion', 'travelers', 'soloFromDay', 'heatBreak', 'dietaryMode', 'vegZones', 'chefCards', 'scubaCenters', 'emergency'];
+  'currencyRates', 'budgetAed', 'geo', 'seedVersion', 'tentative', 'draft', 'travelers', 'soloFromDay', 'heatBreak', 'dietaryMode', 'vegZones', 'chefCards', 'scubaCenters', 'emergency'];
 
 export function mergeTrip(a, b) {
   if (!a) return structuredClone(b);
@@ -1233,7 +1290,7 @@ export function mergeTrip(a, b) {
     out.days[k] = structuredClone(lww(a.days?.[k], b.days?.[k]));
   }
 
-  for (const [list, tomb] of [['bookings', 'deletedBookingIds'], ['todos', 'deletedTodoIds'], ['packingExtras', 'deletedPackingExtraIds'], ['expenses', 'deletedExpenseIds']]) {
+  for (const [list, tomb] of [['bookings', 'deletedBookingIds'], ['todos', 'deletedTodoIds'], ['packingExtras', 'deletedPackingExtraIds'], ['expenses', 'deletedExpenseIds'], ['places', 'deletedPlaceIds']]) {
     const dead = new Set([...(a[tomb] || []), ...(b[tomb] || [])]);
     out[tomb] = Array.from(dead);
     out[list] = mergeList(a[list], b[list], dead);
@@ -1282,8 +1339,8 @@ export function workspaceDigest(ws) {
     for (const [k, v] of Object.entries(t.metaUpdatedAt || {})) parts.push(`m${tid}${k}:${v}`);
     for (const s of Object.values(t.stops || {})) parts.push(`s${s.id}:${s.updatedAt || 0}`);
     for (const [k, d] of Object.entries(t.days || {})) parts.push(`d${tid}${k}:${d?.updatedAt || 0}`);
-    for (const key of ['bookings', 'todos', 'packingExtras', 'expenses']) for (const x of t[key] || []) parts.push(`${key[0]}${key[1]}${x.id}:${x.updatedAt || 0}`);
-    parts.push(`x${(t.deletedStopIds || []).length}.${(t.deletedTodoIds || []).length}.${(t.deletedPackingExtraIds || []).length}.${(t.deletedBookingIds || []).length}.${(t.deletedExpenseIds || []).length}`);
+    for (const key of ['bookings', 'todos', 'packingExtras', 'expenses', 'places']) for (const x of t[key] || []) parts.push(`${key[0]}${key[1]}${x.id}:${x.updatedAt || 0}`);
+    parts.push(`x${(t.deletedStopIds || []).length}.${(t.deletedTodoIds || []).length}.${(t.deletedPackingExtraIds || []).length}.${(t.deletedBookingIds || []).length}.${(t.deletedExpenseIds || []).length}.${(t.deletedPlaceIds || []).length}`);
   }
   for (const c of ws?.corePackingList || []) parts.push(`c${c.id}:${c.updatedAt || 0}`);
   parts.push(`p${ws?.preferences?.updatedAt || 0}`);

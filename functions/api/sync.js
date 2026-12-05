@@ -1,13 +1,11 @@
 import { createWorkspace, ensureWorkspace, mergeWorkspace, upgradeSeedTrips } from '../../public/lib/engine.mjs';
-import { createKrabi2026Trip } from '../../public/data/krabi-2026.mjs';
-import { createBaku2027Trip } from '../../public/data/baku-2027.mjs';
-import { createAntalya2027Trip } from '../../public/data/antalya-2027.mjs';
+import { getSeedTrips as allSeedTrips } from '../../public/data/seeds.mjs';
 
 // The shared workspace is open to anyone with the app link (no PIN), by request.
 export const KV_KEY = 'workspace:v4';
 
 export function getSeedTrips() {
-  return [createKrabi2026Trip(), createBaku2027Trip(), createAntalya2027Trip()];
+  return allSeedTrips();
 }
 
 export function json(data, status = 200) {

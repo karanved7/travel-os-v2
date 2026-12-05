@@ -1,9 +1,7 @@
 import * as E from '/lib/engine.mjs';
-import { createKrabi2026Trip } from '/data/krabi-2026.mjs';
-import { createBaku2027Trip } from '/data/baku-2027.mjs';
-import { createAntalya2027Trip } from '/data/antalya-2027.mjs';
+import { getSeedTrips } from '/data/seeds.mjs';
 
-const seedTrips = () => [createKrabi2026Trip(), createBaku2027Trip(), createAntalya2027Trip()];
+const seedTrips = () => getSeedTrips();
 
 const LS = { ws: 'travel_os_ws_v4', prefs: 'travel_os_prefs_v4', dirty: 'travel_os_dirty_v4', rev: 'travel_os_rev_v4', synced: 'travel_os_synced_v4' };
 const POLL_MS = 2000;
@@ -54,14 +52,7 @@ function freshTripId(id) {
   while (taken(`${id}-${n}`)) n++;
   return `${id}-${n}`;
 }
-const FLAG_TZ = {
-  '🇹🇭': 'Asia/Bangkok', '🇦🇿': 'Asia/Baku', '🇹🇷': 'Europe/Istanbul', '🇵🇹': 'Europe/Lisbon', '🇭🇷': 'Europe/Zagreb', '🇴🇲': 'Asia/Muscat',
-  '🇵🇭': 'Asia/Manila', '🇰🇿': 'Asia/Almaty', '🇳🇴': 'Europe/Oslo', '🇨🇿': 'Europe/Prague', '🇯🇵': 'Asia/Tokyo', '🇱🇰': 'Asia/Colombo',
-  '🇮🇩': 'Asia/Makassar', '🇬🇧': 'Europe/London', '🇮🇹': 'Europe/Rome', '🇳🇵': 'Asia/Kathmandu', '🇲🇻': 'Indian/Maldives', '🇳🇿': 'Pacific/Auckland',
-  '🇻🇳': 'Asia/Ho_Chi_Minh', '🇹🇿': 'Africa/Dar_es_Salaam', '🇨🇦': 'America/Toronto', '🇧🇧': 'America/Barbados', '🇪🇹': 'Africa/Addis_Ababa',
-  '🇪🇨': 'America/Guayaquil', '🇦🇪': 'Asia/Dubai', '🇮🇳': 'Asia/Kolkata', '🇫🇷': 'Europe/Paris', '🇪🇸': 'Europe/Madrid', '🇬🇷': 'Europe/Athens'
-};
-const tzForFlag = (flag) => FLAG_TZ[flag] || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const tzForFlag = E.tzForFlag;
 
 function trip() {
   return ws.trips[prefs.tripId] || Object.values(ws.trips)[0];
@@ -304,10 +295,114 @@ function setBadge(sel, n) {
 }
 
 // ---------- Plan
+// ---------- photos (Wikipedia / Wikimedia Commons, free, cached per phone)
+const PHOTO_KEY = 'travel_os_photos_v1';
+let photoCache = (() => { try { return JSON.parse(localStorage.getItem(PHOTO_KEY) || '{}'); } catch { return {}; } })();
+const photoQueue = [];
+const photoQueued = new Set();
+let photoActive = 0;
+let photoSaveTimer = null;
+let photoRenderTimer = null;
+const GENERIC = new Set(['tour', 'tours', 'hike', 'trip', 'beach', 'island', 'islands', 'bar', 'cafe', 'restaurant', 'the', 'and', 'with', 'half', 'day', 'course', 'night', 'walk', 'swim', 'boat', 'sunset', 'sunrise', 'krabi', 'thailand']);
+function photoBase(item) {
+  const raw = item.query || item.place || item.title || item.name || '';
+  return String(raw).split(/[:(]/)[0].replace(/[+&·,]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function photoQuery(t, item) {
+  if (!item || item.noMap) return '';
+  const base = photoBase(item);
+  if (!base) return '';
+  const city = String(t.mapArea || t.destination || '').split(',')[0].trim();
+  return city && !base.toLowerCase().includes(city.toLowerCase()) ? `${base} ${city}` : base;
+}
+function keyWords(q) {
+  return String(q).toLowerCase().split(/[^a-z0-9à-ÿ]+/).filter((w) => w.length >= 4 && !GENERIC.has(w));
+}
+function relevant(q, title) {
+  const words = keyWords(q);
+  if (!words.length) return true;
+  const tt = String(title || '').toLowerCase();
+  return words.some((w) => tt.includes(w));
+}
+function photoFor(q) {
+  if (!q) return null;
+  const c = photoCache[q];
+  if (c) return c.u ? c : null;
+  if (!photoQueued.has(q) && navigator.onLine) { photoQueued.add(q); photoQueue.push(q); pumpPhotos(); }
+  return null;
+}
+async function pumpPhotos() {
+  while (photoActive < 3 && photoQueue.length) {
+    const q = photoQueue.shift();
+    photoActive++;
+    fetchPhoto(q).then((r) => {
+      photoCache[q] = r ? { ...r, t: Date.now() } : { t: Date.now() };
+      clearTimeout(photoSaveTimer);
+      photoSaveTimer = setTimeout(() => { try { localStorage.setItem(PHOTO_KEY, JSON.stringify(photoCache)); } catch { /* full */ } }, 800);
+      if (r) { clearTimeout(photoRenderTimer); photoRenderTimer = setTimeout(softRender, 350); }
+    }).catch(() => { photoQueued.delete(q); }).finally(() => { photoActive--; pumpPhotos(); });
+  }
+}
+async function fetchPhoto(q) {
+  const enc = encodeURIComponent(q);
+  const wiki = await fetch(`https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=3&gsrsearch=${enc}&prop=pageimages|info&piprop=thumbnail&pithumbsize=240&inprop=url`).then((r) => r.json());
+  const pages = Object.values(wiki?.query?.pages || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
+  const page = pages.find((pg) => pg.thumbnail?.source && relevant(q, pg.title));
+  if (page) return { u: page.thumbnail.source, p: page.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(page.title)}`, s: 'Wikipedia' };
+  const com = await fetch(`https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=3&gsrsearch=${enc}&prop=imageinfo&iiprop=url&iiurlwidth=240`).then((r) => r.json());
+  const files = Object.values(com?.query?.pages || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
+  const file = files.find((f) => f.imageinfo?.[0]?.thumburl && relevant(q, f.title) && !/\.(pdf|svg|tif|djvu)$/i.test(f.title));
+  if (file) return { u: file.imageinfo[0].thumburl, p: file.imageinfo[0].descriptionurl, s: 'Wikimedia Commons' };
+  return null;
+}
+function thumbHtml(t, item, cls = 'thumb') {
+  const ph = photoFor(photoQuery(t, item));
+  return ph ? `<img class="${cls}" src="${esc(ph.u)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />` : '';
+}
+function scoreChip(score) {
+  const f = E.fitScore(score);
+  if (f == null) return '';
+  return `<span class="score ${f >= 8 ? 's-hi' : f >= 6.5 ? 's-mid' : 's-lo'}" title="Score out of 10">${f.toFixed(1)}</span>`;
+}
+const dots = (n, max) => '●'.repeat(Math.round(n || 0)) + '○'.repeat(Math.max(0, max - Math.round(n || 0)));
+function scoreBreakdown(score) {
+  if (!score) return '';
+  const cost = '฿'.repeat(Math.round(score.cost || 0)) || '–';
+  return `<div class="score-grid">
+    <div><span class="muted small">Must-do</span><b>${dots(score.must, 5)}</b></div>
+    <div><span class="muted small">Reviews</span><b>${score.reviews ? `≈${Number(score.reviews).toFixed(1)}★` : '–'}</b></div>
+    <div><span class="muted small">Touristy</span><b>${dots(score.touristy, 5)}</b></div>
+    <div><span class="muted small">Effort</span><b>${dots(score.effort, 5)}</b></div>
+    <div><span class="muted small">Cost</span><b>${cost}</b></div>
+  </div>`;
+}
+function scoreEditor(score, attr) {
+  const sc = score || {};
+  const opt = (key, max, step = 1) => {
+    const vals = step === 1 ? Array.from({ length: max }, (_, i) => i + 1) : [3.5, 3.8, 4, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 4.8, 4.9, 5];
+    return `<select ${attr}="${key}"><option value="">–</option>${vals.map((v) => `<option ${Number(sc[key]) === v ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+  };
+  return `<details class="zone score-edit"><summary><span class="small">Edit score</span><span class="muted small">▾</span></summary>
+    <div class="score-inputs">
+      <label>Must-do ${opt('must', 5)}</label><label>Reviews ★ ${opt('reviews', 5, 0.1)}</label>
+      <label>Touristy ${opt('touristy', 5)}</label><label>Effort ${opt('effort', 5)}</label><label>Cost ${opt('cost', 4)}</label>
+    </div></details>`;
+}
+
+function renderTripInfo(t) {
+  if (!t.tentative || !t.draft) return '';
+  const d = t.draft;
+  const row = (label, v) => (v ? `<div class="brief-line"><span class="muted small" style="min-width:64px">${label}</span><span>${esc(v)}</span></div>` : '');
+  return `<details class="card trip-info"><summary><span><b>Trip idea</b> · dates are tentative</span><span class="muted small">Details ▾</span></summary>
+    ${row('Why', d.whyTheseDates)}${row('Season', d.bestSeason)}${row('Flights', d.flights)}${row('Budget', d.budgetNote)}${row('Veg', d.vegNotes)}${row('Visa', d.visaNote)}
+    <div class="actions" style="padding:0 14px 12px"><button class="btn btn-sm" data-act="trip-confirm">It's booked: make it a real trip</button></div>
+  </details>`;
+}
+
 function renderPlan(t) {
   const { ymd: now, hour } = today(t);
   const { upcoming, past } = E.orderedDays(t, now);
-  let html = '';
+  let html = renderTripInfo(t);
 
   const open = (t.bookings || []).filter(E.isOpenBooking);
   if (open.length) {
@@ -336,6 +431,7 @@ function renderPlan(t) {
   }
 
   html += renderPool(t);
+  html += renderEat(t);
 
   if (past.length) {
     html += `<div class="section-label">Finished days</div>`;
@@ -389,6 +485,56 @@ function renderDay(t, d, status, prevBase, now, wx = {}, tips = []) {
     </article>`;
 }
 
+function renderEat(t) {
+  const { food, bar } = E.placesByKind(t);
+  const row = (p) => `<button class="place" data-act="place" data-id="${esc(p.id)}">
+      ${thumbHtml(t, { ...p, title: p.name }, 'thumb')}
+      <span class="place-text"><span class="place-name">${esc(p.name)}</span>
+        <span class="place-sub">${scoreChip(p.score)}${p.area ? `<span>${esc(p.area)}</span>` : ''}</span>
+        ${p.dishes ? `<span class="place-dishes">${esc(p.dishes)}</span>` : ''}</span>
+    </button>`;
+  return `<div class="section-label">Eat &amp; drink <button data-act="place-new">+ Add</button></div>
+    <div class="card eat">
+      ${food.length ? `<div class="eat-head">🥗 Veg food</div>${food.map(row).join('')}` : ''}
+      ${bar.length ? `<div class="eat-head">🍹 Bars</div>${bar.map(row).join('')}` : ''}
+      ${!food.length && !bar.length ? '<div class="empty">Add restaurants and bars you want to try.</div>' : ''}
+    </div>`;
+}
+
+// Ideas that score higher than this stop, with a one-tap swap.
+function swapHtml(t, s) {
+  if (s.day == null || s.done || s.noMap) return '';
+  const mine = E.fitScore(s.score) ?? 0;
+  const better = E.poolStops(t).filter((x) => (E.fitScore(x.score) ?? 0) > mine + 0.3).sort((a, b) => E.fitScore(b.score) - E.fitScore(a.score)).slice(0, 3);
+  if (!better.length) return '';
+  return `<div class="field"><label>Better-scoring ideas</label><div class="card" style="box-shadow:none;border:1px solid var(--line)">${better.map((x) => `<div class="contact"><span class="grow">${scoreChip(x.score)} ${esc(x.title)}</span><button class="btn btn-sm" data-act="swap-idea" data-id="${esc(s.id)}" data-other="${esc(x.id)}">Swap</button></div>`).join('')}</div></div>`;
+}
+
+function placeSheet(id) {
+  const t = trip();
+  const p = (t.places || []).find((x) => x.id === id) || { id: '', kind: 'food', name: '', area: '', dishes: '', note: '' };
+  const ph = p.id ? photoFor(photoQuery(t, { ...p, title: p.name })) : null;
+  openSheet(`
+    ${ph ? `<img class="sheet-photo" src="${esc(ph.u)}" alt="" referrerpolicy="no-referrer" />` : ''}
+    <h2>${p.id ? esc(p.name) : 'Add a place'}</h2>
+    ${p.score ? `${scoreChip(p.score)}${scoreBreakdown(p.score)}` : ''}
+    <div class="field"><label>Name</label><input data-pl="name" value="${esc(p.name)}" /></div>
+    <div class="field-row">
+      <div class="field" style="flex:0 0 110px"><label>Type</label><select data-pl="kind"><option value="food" ${p.kind !== 'bar' ? 'selected' : ''}>Food</option><option value="bar" ${p.kind === 'bar' ? 'selected' : ''}>Bar</option></select></div>
+      <div class="field"><label>Area</label><input data-pl="area" value="${esc(p.area || '')}" /></div>
+    </div>
+    <div class="field"><label>What to order</label><textarea data-pl="dishes">${esc(p.dishes || '')}</textarea></div>
+    <div class="field"><label>Notes</label><input data-pl="note" value="${esc(p.note || '')}" /></div>
+    ${scoreEditor(p.score, 'data-pls')}
+    <div class="actions">
+      ${p.id ? `<a class="btn btn-primary" href="${esc(E.mapsSearchUrl(t, { title: p.name, place: p.query || p.name }))}" target="_blank" rel="noopener">Open in Maps</a>` : ''}
+      ${ph ? `<a class="btn" href="${esc(ph.p)}" target="_blank" rel="noopener">More photos</a>` : ''}
+      <button class="btn ${p.id ? '' : 'btn-primary'}" data-act="place-save" data-id="${esc(p.id)}">Save</button>
+      ${p.id ? `<button class="btn btn-danger" data-act="place-del" data-id="${esc(p.id)}">Delete</button>` : ''}
+    </div>
+  `, `place:${p.id}`);
+}
+
 function renderAddRow(d) {
   const key = d == null ? 'pool' : d;
   if (ui.addingDay === key) {
@@ -403,6 +549,8 @@ function renderAddRow(d) {
 function renderStop(t, s) {
   const when = s.time || (s.when ? E.WHEN_LABEL[s.when] : '');
   const bits = [];
+  const chip = scoreChip(s.score);
+  if (chip) bits.push(chip);
   if (when) bits.push(`<span class="t">${esc(when)}</span>`);
   if (s.cash) bits.push(`<span>💵 ${esc(s.cash.length > 22 ? `${s.cash.slice(0, 21)}…` : s.cash)}</span>`);
   if (s.veg) bits.push('<span>🥗</span>');
@@ -411,21 +559,23 @@ function renderStop(t, s) {
     <div class="stop ${s.done ? 'is-done' : ''}" data-stop="${esc(s.id)}">
       <button class="check" data-act="toggle-stop" data-id="${esc(s.id)}" aria-label="${s.done ? 'Mark not done' : 'Mark done'}">${icon.check}</button>
       <button class="stop-main" data-act="open-stop" data-id="${esc(s.id)}">
-        <div class="stop-title">${esc(s.title)}</div>
-        ${bits.length ? `<div class="stop-meta">${bits.join('')}</div>` : ''}
+        <span class="stop-text"><div class="stop-title">${esc(s.title)}</div>
+        ${bits.length ? `<div class="stop-meta">${bits.join('')}</div>` : ''}</span>
+        ${thumbHtml(t, s)}
       </button>
+      ${s.day == null && !s.noMap ? `<a class="mini-link" href="${esc(E.mapsSearchUrl(t, s))}" target="_blank" rel="noopener" aria-label="Open in Maps">↗</a>` : ''}
       <span class="handle" data-handle aria-label="Drag to move">${icon.handle}</span>
     </div>`;
 }
 
 function renderPool(t) {
-  const pool = E.poolStops(t);
+  const pool = E.poolStops(t).sort((a, b) => (E.fitScore(b.score) ?? -1) - (E.fitScore(a.score) ?? -1));
   return `
     <div class="section-label">Ideas <button data-act="toggle-pool">${prefs.poolOpen ? 'Hide' : `Show ${pool.length}`}</button></div>
     ${prefs.poolOpen ? `
     <article class="card pool" data-zone="pool">
       <div class="day-body">
-        ${pool.length ? `<div class="pool-hint" style="padding-top:10px">Drag an idea onto a stop to swap them, or onto a day to add it. Drag any stop here to set it aside.</div>` : '<div class="empty">Drag a stop here to set it aside.</div>'}
+        ${pool.length ? `<div class="pool-hint" style="padding-top:10px">Best first (score out of 10). Drag an idea onto a stop to swap, or onto a day to add it.</div>` : '<div class="empty">Drag a stop here to set it aside.</div>'}
         ${pool.map((s) => renderStop(t, s)).join('')}
       </div>
       ${renderAddRow(null)}
@@ -655,38 +805,32 @@ function renderKitBody(t) {
     ${!(em.addresses || []).length ? `<div class="contact"><span class="muted small">${esc(em.note || 'Add your hotel address in the local language to show drivers.')}</span></div>` : ''}
   </div>`;
 
-  if ((t.vegZones || []).length) {
-    html += `<div class="section-label">Veg food</div><div class="card">${t.vegZones.map((z) => `
-      <details class="zone"><summary><span>${esc(z.zone)}</span><span class="muted small">${z.places.length}</span></summary>
-        ${z.places.map((p) => `<div class="place"><div class="grow"><div class="place-name">${esc(p.name)}</div><div class="place-dish">${esc(p.dishes)}</div></div>
-          <a class="icon-btn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.mapsQuery || p.name)}" target="_blank" rel="noopener" aria-label="Map">${icon.map}</a></div>`).join('')}
-      </details>`).join('')}</div>`;
-  }
+
   if ((t.scubaCenters || []).length) {
     html += `<div class="section-label">Dive shops</div><div class="card">${t.scubaCenters.map((s) => `<div class="contact"><div class="grow"><b>${esc(s.name)}</b><div class="muted small">${esc(s.price || '')}</div></div>${s.phone ? `<a href="tel:${esc(s.phone.replace(/\s+/g, ''))}">${esc(s.phone)}</a>` : ''}</div>`).join('')}</div>`;
   }
   return html;
 }
 
-function draftRows() {
-  const row = (d) => `<button class="list-btn" data-act="draft" data-id="${esc(d.id)}"><span style="font-size:22px">${esc(d.flag || '🧭')}</span>
-    <span class="grow"><div><b>${esc(d.name)}</b></div><div class="sub">${esc([d.startDate ? E.formatYmd(d.startDate, { weekday: false, year: true }) : '', d.idealNights ? `${d.idealNights} nights` : ''].filter(Boolean).join(' · '))}</div></span><span class="go">›</span></button>`;
-  const main = ui.drafts.filter((d) => d.tier !== 'bucket-list');
-  const bucket = ui.drafts.filter((d) => d.tier === 'bucket-list');
-  return `${main.map(row).join('')}
-    ${bucket.length ? `<details class="zone"><summary><span>Bucket list</span><span class="muted small">${bucket.length} ▾</span></summary>${bucket.map(row).join('')}</details>` : ''}`;
+function tripGroups(openId, cardStyle = '') {
+  const all = Object.values(ws.trips).sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
+  const row = (x) => `<button class="list-btn" data-act="switch-trip" data-id="${esc(x.id)}"><span style="font-size:22px">${esc(x.flag || '🌍')}</span>
+    <span class="grow"><div><b>${esc(x.name)}</b></div><div class="sub">${esc(tripDates(x))}${x.tentative ? ' · tentative' : ''}</div></span>${x.id === openId ? '<span class="pill pill-accent">Open</span>' : '<span class="go">›</span>'}</button>`;
+  const booked = all.filter((x) => !x.tentative);
+  const ideas = all.filter((x) => x.tentative && x.draft?.tier !== 'bucket-list');
+  const bucket = all.filter((x) => x.tentative && x.draft?.tier === 'bucket-list');
+  const st = cardStyle ? ` style="${cardStyle}"` : '';
+  let html = `<div class="card"${st}>${booked.map(row).join('')}</div>`;
+  if (ideas.length) html += `<div class="section-label">Trip ideas</div><div class="card"${st}>${ideas.map(row).join('')}</div>`;
+  if (bucket.length) html += `<div class="section-label">Bucket list</div><div class="card"${st}><details class="zone" ${bucket.some((x) => x.id === openId) ? 'open' : ''}><summary><span>${bucket.length} trips, 2027–2031</span><span class="muted small">Show ▾</span></summary>${bucket.map(row).join('')}</details></div>`;
+  return html;
 }
 
 // ---------- More
 function renderMore(t) {
-  const trips = Object.values(ws.trips).sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
   const prefsList = ws.preferences?.items || [];
   const last = ui.lastSyncAt ? new Date(ui.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'never';
-  let html = `<div class="section-label">Trips <button data-act="import" data-mode="new">+ New</button></div><div class="card">
-    ${trips.map((x) => `<button class="list-btn" data-act="switch-trip" data-id="${esc(x.id)}"><span style="font-size:22px">${esc(x.flag || '🌍')}</span>
-      <span class="grow"><div><b>${esc(x.name)}</b></div><div class="sub">${esc(tripDates(x))}</div></span>${x.id === t.id ? '<span class="pill pill-accent">Open</span>' : '<span class="go">›</span>'}</button>`).join('')}
-  </div>`;
-  if (ui.drafts.length) html += `<div class="section-label">Trip ideas</div><div class="card">${draftRows()}</div>`;
+  let html = `<div class="section-label">Trips <button data-act="import" data-mode="new">+ New</button></div>${tripGroups(t.id)}`;
   html += `<div class="section-label">Plan</div><div class="card">
     <button class="list-btn" data-act="import" data-mode="update"><span>📝</span><span class="grow"><div><b>Update this trip from text</b></div><div class="sub">Paste a plan like “Fri, 11 Dec (Hotel): A (09:00) → B → C”</div></span><span class="go">›</span></button>
     <button class="list-btn" data-act="ai-plan"><span>✨</span><span class="grow"><div><b>Plan a trip with AI</b></div><div class="sub">Builds a research prompt from your preferences</div></span><span class="go">›</span></button>
@@ -742,8 +886,13 @@ function stopSheet(id) {
   const n = E.tripDayCount(t);
   const dayOpts = [`<option value="pool" ${s.day == null ? 'selected' : ''}>Ideas (no day)</option>`]
     .concat(Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${s.day === i + 1 ? 'selected' : ''}>${esc(E.dayLabel(t, i + 1))} · Day ${i + 1}</option>`)).join('');
+  const ph = photoFor(photoQuery(t, s));
+  const vegPlace = s.veg ? (t.places || []).find((p) => p.kind !== 'bar' && s.veg.toLowerCase().startsWith(p.name.toLowerCase().split(' (')[0].split(' & ')[0])) : null;
   openSheet(`
+    ${ph ? `<img class="sheet-photo" src="${esc(ph.u)}" alt="" referrerpolicy="no-referrer" />` : ''}
     <input class="sheet-title-input" data-sf="title" value="${esc(s.title)}" aria-label="Title" />
+    ${s.score ? `<div class="sheet-score">${scoreChip(s.score)}${scoreBreakdown(s.score)}</div>` : ''}
+    ${vegPlace?.dishes ? `<div class="dish-box">🥗 <b>${esc(vegPlace.name)}</b><div class="small">${esc(vegPlace.dishes)}</div></div>` : ''}
     <div class="field"><label>When</label><div class="chips">${E.WHEN_ORDER.map((w) => `<button class="chip ${s.when === w ? 'is-on' : ''}" data-act="stop-when" data-id="${esc(id)}" data-when="${w}">${E.WHEN_LABEL[w]}</button>`).join('')}</div></div>
     <div class="field-row">
       <div class="field"><label>Time</label><input type="time" data-sf="time" value="${esc(s.time || '')}" /></div>
@@ -755,7 +904,10 @@ function stopSheet(id) {
       <div class="field"><label>Veg food nearby</label><input data-sf="veg" value="${esc(s.veg || '')}" /></div>
     </div>
     <div class="field"><label>Map search</label><input data-sf="place" value="${esc(s.place || '')}" placeholder="${esc(s.title)}" /></div>
+    ${swapHtml(t, s)}
+    ${scoreEditor(s.score, 'data-ss')}
     <div class="actions">
+      ${ph ? `<a class="btn" href="${esc(ph.p)}" target="_blank" rel="noopener">Photos &amp; info</a>` : ''}
       <a class="btn btn-primary" href="${esc(E.mapsSearchUrl(t, s))}" target="_blank" rel="noopener">${icon.map.replace('<svg', '<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"')} Open in Maps</a>
       <button class="btn" data-act="toggle-stop" data-id="${esc(id)}" data-keep-sheet="1">${s.done ? 'Mark not done' : 'Mark done'}</button>
       <button class="btn btn-danger" data-act="del-stop" data-id="${esc(id)}">Delete</button>
@@ -983,6 +1135,30 @@ document.addEventListener('click', (ev) => {
     }
     case 'bk-delete': closeSheet(); commitTrip(E.deleteBooking(t, id), 'Deleted'); break;
     case 'pack-seg': prefs.packSeg = el.dataset.seg; savePrefs(); render(); break;
+    case 'place': placeSheet(id); break;
+    case 'swap-idea': {
+      const other = el.dataset.other;
+      const undo = { tripId: t.id, places: [id, other].map((x) => ({ id: x, day: t.stops[x].day, order: t.stops[x].order })) };
+      flushStopSheet();
+      commitTrip(E.swapStops(trip(), id, other, who()));
+      closeSheet();
+      offerUndo(`Swapped in ${t.stops[other].title.slice(0, 24)}`, undo);
+      break;
+    }
+    case 'place-new': placeSheet(''); break;
+    case 'place-save': {
+      const v = (k) => $(`#sheet-body [data-pl="${k}"]`)?.value ?? '';
+      const score = {};
+      document.querySelectorAll('#sheet-body [data-pls]').forEach((f) => { if (f.value !== '') score[f.dataset.pls] = Number(f.value); });
+      const cur = (t.places || []).find((x) => x.id === id);
+      const next = E.upsertPlace(t, { ...(id ? { id } : {}), name: v('name').trim(), kind: v('kind'), area: v('area'), dishes: v('dishes'), note: v('note'), score: Object.keys(score).length ? { ...(cur?.score || {}), ...score } : cur?.score || null }, who());
+      if (next === t) { toast('Add a name'); break; }
+      closeSheet();
+      commitTrip(next, 'Saved');
+      break;
+    }
+    case 'place-del': closeSheet(); commitTrip(E.deletePlace(t, id), 'Deleted'); break;
+    case 'trip-confirm': commitTrip(E.setTripMeta(t, { tentative: false }, who()), 'Moved to your trips'); break;
     case 'wx-pack': commitTrip(E.addExtra(t, el.dataset.text, who()), 'Added to packing'); break;
     case 'kit-seg': prefs.kitSeg = el.dataset.seg; savePrefs(); render(); break;
     case 'spend-edit': spendSheet(id); break;
@@ -1129,6 +1305,13 @@ document.addEventListener('change', (ev) => {
     flushStopSheet();
     return;
   }
+  if (el.dataset.ss && ui.sheet?.startsWith('stop:')) {
+    const id = ui.sheet.slice(5);
+    const v = el.value === '' ? null : Number(el.value);
+    flushStopSheet();
+    commitTrip(E.updateStop(trip(), id, { score: { [el.dataset.ss]: v } }, who()));
+    return;
+  }
   if (el.dataset.actChange === 'stop-day') {
     const t = trip();
     const target = el.value === 'pool' ? null : Number(el.value);
@@ -1215,10 +1398,8 @@ document.addEventListener('keydown', (ev) => {
 $('#fullscreen').addEventListener('click', () => { $('#fullscreen').hidden = true; });
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => { prefs.tab = b.dataset.tab; savePrefs(); window.scrollTo(0, 0); render(); }));
 $('#trip-pill').addEventListener('click', () => {
-  const trips = Object.values(ws.trips).sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
-  openSheet(`<h2>Trips</h2><div class="card" style="box-shadow:none;border:1px solid var(--line)">${trips.map((x) => `<button class="list-btn" data-act="switch-trip" data-id="${esc(x.id)}"><span style="font-size:22px">${esc(x.flag || '🌍')}</span><span class="grow"><div><b>${esc(x.name)}</b></div><div class="sub">${esc(tripDates(x))}</div></span>${x.id === trip().id ? '<span class="pill pill-accent">Open</span>' : ''}</button>`).join('')}</div>
-    <button class="btn btn-block" data-act="import" data-mode="new">+ New trip from a plan</button>
-    ${ui.drafts.length ? `<div class="section-label">Trip ideas</div><div class="card" style="box-shadow:none;border:1px solid var(--line)">${draftRows()}</div>` : ''}`, 'trips');
+  openSheet(`<h2>Trips</h2>${tripGroups(trip().id, 'box-shadow:none;border:1px solid var(--line)')}
+    <button class="btn btn-block" data-act="import" data-mode="new">+ New trip from a plan</button>`, 'trips');
 });
 $('#who-pill').addEventListener('click', () => {
   const list = trip().travelers || ['Karan', 'Radhika'];

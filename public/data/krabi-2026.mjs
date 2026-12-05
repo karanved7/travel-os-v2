@@ -7,7 +7,7 @@ export const KRABI_SEED_TS = 1796083200000;
 
 // Bump when the plan below changes: the server then refreshes the live copy once
 // (stops and bookings nobody has edited by hand), so phones pick up the new plan.
-export const KRABI_SEED_VERSION = 2;
+export const KRABI_SEED_VERSION = 3;
 
 export const KRABI_PLAN_TEXT = `# Krabi & Koh Phi Phi
 Fri, 11 Dec 2026 (Holiday Inn Ao Nang): KBV arrival (11:00) → Check in, nap & pool (afternoon) → Ao Nang Beach (sunset)
@@ -68,6 +68,80 @@ const DETAILS = [
   ['Thai massage', { note: 'Or a Southern Thai veg cooking class.' }],
   ['Leave for KBV', { note: '~40 min from Ao Nang. Check-in from 09:30.', place: 'Krabi International Airport' }],
   ['Flight FZ 1464', { note: '12:00 KBV → 15:55 DXB T3.', place: 'Krabi International Airport' }]
+];
+
+// Scores: [must-do 1–5, reviews ★ (approx. public rating), touristy 1–5, effort 1–5, cost 1–4].
+// Claude's estimates from public reviews and guides; editable in the app.
+const SCORES = [
+  ['Ao Nang Beach walk', [2, 4.3, 5, 1, 1]],
+  ['Ao Nang Beach', [3, 4.3, 5, 1, 1]],
+  ['Din Daeng Doi', [4, 4.6, 2, 2, 1]],
+  ['Ao Thalane', [4, 4.6, 3, 3, 2]],
+  ['Monkey Trail', [2, 4.2, 3, 2, 1]],
+  ['Ao Nang Night Market', [3, 4.2, 4, 1, 1]],
+  ['Scuba', [5, 4.8, 3, 3, 4]],
+  ['Nopparat Thara', [3, 4.4, 3, 1, 1]],
+  ['Dragon Crest', [5, 4.8, 3, 5, 1]],
+  ['Tubkaek Beach', [3, 4.5, 1, 1, 1]],
+  ['Reeve Beach Club', [2, 4.3, 3, 1, 3]],
+  ['Hong Island', [5, 4.6, 4, 2, 3]],
+  ['Rock climbing', [5, 4.8, 3, 4, 3]],
+  ['Phra Nang Cave Beach', [5, 4.7, 5, 1, 1]],
+  ['Railay Viewpoint', [3, 4.4, 3, 4, 1]],
+  ['Railay West', [4, 4.6, 5, 1, 1]],
+  ['Long Beach shark snorkel', [4, 4.5, 2, 2, 2]],
+  ['Phi Phi Viewpoints', [5, 4.6, 5, 3, 1]],
+  ['Loh Dalum', [3, 4.3, 5, 1, 2]],
+  ['Sunrise tour', [5, 4.7, 4, 2, 3]],
+  ['7 Islands sunset', [4, 4.6, 4, 1, 3]],
+  ['Bamboo rafting', [3, 4.5, 3, 2, 3]],
+  ['Nomads pool party', [2, 4.4, 3, 1, 2]],
+  ['Klong Muang Beach', [2, 4.4, 1, 1, 1]],
+  ['Nomads quiz', [2, 4.4, 2, 1, 1]],
+  ['Black Crab Pier', [3, 4.3, 2, 2, 1]],
+  ['Krabi Town', [3, 4.2, 3, 1, 1]],
+  ['Emerald Pool', [4, 4.4, 4, 2, 2]],
+  ['Kuan Nom Saow', [3, 4.5, 2, 1, 1]],
+  ['Thai massage', [3, 4.6, 3, 1, 2]],
+  ['Tiger Cave Temple', [4, 4.7, 4, 5, 1]],
+  ['Klong Root', [4, 4.7, 3, 2, 2]],
+  ['Massage + farewell', [3, 4.5, 3, 1, 2]],
+  ['4 Islands', [3, 4.4, 5, 2, 3]],
+  ['Koh Pu', [2, 4.2, 1, 2, 2]],
+  ['Bor Thor', [3, 4.5, 2, 2, 3]],
+  ['Ethical elephant', [3, 4.6, 3, 1, 4]],
+  ['Mirror Lake', [2, 4.3, 2, 2, 2]],
+  ['Fossil Shell Beach', [2, 4.0, 3, 1, 1]],
+  // eat & drink
+  ['PLANT-ERIAN', [5, 4.8, 2, 1, 2]],
+  ["Pure Vegetarian Govinda", [4, 4.5, 2, 1, 2]],
+  ['The Hilltop', [4, 4.3, 3, 1, 3]],
+  ['The Brightside', [4, 4.7, 2, 1, 2]],
+  ['Kodam Kitchen', [4, 4.6, 2, 1, 2]],
+  ['Hello Blue Monkey', [4, 4.7, 2, 1, 2]],
+  ['Thongyib Thongyod', [4, 4.7, 2, 1, 2]],
+  ['Khaothong Hill', [3, 4.4, 2, 1, 2]],
+  ['Din Daeng Doi Summit Cafe', [2, 4.3, 2, 2, 1]],
+  ['Kuan Nom Saow Viewpoint (06', [3, 4.5, 2, 1, 1]],
+  ['Chalita Cafe', [3, 4.5, 1, 1, 1]],
+  ['Efe Mediterranean', [4, 4.6, 3, 1, 2]],
+  ['The Last Fisherman', [3, 4.4, 3, 1, 2]],
+  ['Chillout Bar', [4, 4.5, 2, 1, 1]],
+  ['Slinky Beach Bar', [3, 4.2, 5, 1, 2]],
+  ['Banana Bar', [3, 4.3, 4, 1, 2]]
+];
+const scoreFor = (title) => {
+  const hit = SCORES.find(([prefix]) => String(title).toLowerCase().startsWith(prefix.toLowerCase()));
+  if (!hit) return null;
+  const [must, reviews, touristy, effort, cost] = hit[1];
+  return { must, reviews, touristy, effort, cost };
+};
+
+const BARS = [
+  { name: 'The Last Fisherman Bar', area: 'Ao Nang', dishes: 'Beach tables at sunset; veg Pad Thai Jay and Som Tum without shrimp', query: 'The Last Fisherman Bar Ao Nang' },
+  { name: 'Chillout Bar Tonsai', area: 'Tonsai (Railay day)', dishes: 'Reggae bar under the cliffs, shakes and Chang after the climb', query: 'Chillout Bar Tonsai Krabi' },
+  { name: 'Slinky Beach Bar', area: 'Koh Phi Phi', dishes: 'Fire shows and beach party on Loh Dalum', query: 'Slinky Beach Bar Koh Phi Phi' },
+  { name: 'Banana Bar', area: 'Koh Phi Phi', dishes: 'Rooftop bar in Tonsai village, quieter than the beach', query: 'Banana Bar Koh Phi Phi' }
 ];
 
 const POOL = [
@@ -142,6 +216,11 @@ export function createKrabi2026Trip() {
     const id = `kr-pool-${i + 1}`;
     trip.stops[id] = { id, title, day: null, order: i + 1, time: '', when: '', note: '', cash: '', place: '', veg: '', done: false, doneBy: null, ...extra, updatedAt: KRABI_SEED_TS, updatedBy: 'seed' };
   });
+
+  for (const s of Object.values(trip.stops)) {
+    const sc = scoreFor(s.title);
+    if (sc) s.score = sc;
+  }
 
   trip.bookings = BOOKINGS;
   trip.todos = TODOS;
@@ -264,6 +343,13 @@ export function createKrabi2026Trip() {
     ]
   }
 ];
+  // Eat & drink: the veg places (with their dishes) plus the best bars, each scored.
+  const slug = (x) => x.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32);
+  trip.places = [
+    ...trip.vegZones.flatMap((z) => z.places.map((p) => ({ kind: 'food', name: p.name, area: z.zone, dishes: p.dishes, query: p.mapsQuery }))),
+    ...BARS.map((b) => ({ kind: 'bar', ...b }))
+  ].map((p) => ({ id: `kr-pl-${slug(p.name)}`, note: '', ...p, score: scoreFor(p.name), updatedAt: KRABI_SEED_TS, updatedBy: 'seed' }));
+
   trip.chefCards = [
   {
     "id": "jay",

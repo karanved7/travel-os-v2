@@ -485,3 +485,48 @@ test('seed upgrade: the live copy takes the new plan once, keeps hand edits, dro
   assert.equal(g.workspace.trips['krabi-2026'].stops['kr-d2-1'].title, 'Din Daeng Doi sunrise');
   assert.equal(JSON.parse(await kv.get('workspace:v4')).trips['krabi-2026'].seedVersion, fresh.seedVersion);
 });
+
+test('trip ideas ship as real tentative trips; the server adds them once and respects deletes', async () => {
+  const { getSeedTrips } = await import('../public/data/seeds.mjs');
+  const seeds = getSeedTrips();
+  assert.equal(seeds.length, 24);
+  for (const t of seeds.slice(3)) {
+    assert.equal(t.tentative, true, t.id);
+    assert.ok(t.draft?.tier, t.id);
+    assert.notEqual(t.timezone, 'UTC', `${t.id} has a real time zone`);
+    for (let d = 1; d <= E.tripDayCount(t); d++) assert.ok(E.dayStops(t, d).length, `${t.id} day ${d} has stops`);
+  }
+  // Stored workspace from before (3 trips, one idea deleted): ideas get added, the deleted one does not come back.
+  const old = E.createWorkspace(seeds.slice(0, 3));
+  old.deletedTripIds = ['oman-2027'];
+  const { ws, changed } = E.upgradeSeedTrips(old, seeds, NOW);
+  assert.equal(changed, true);
+  assert.equal(Object.keys(ws.trips).length, 23);
+  assert.ok(!ws.trips['oman-2027']);
+  assert.equal(E.upgradeSeedTrips(ws, seeds, NOW + 1).changed, false);
+  // Confirming a trip idea syncs per field.
+  const conf = E.setTripMeta(ws.trips['croatia-2027'], { tentative: false }, 'Radhika', NOW + 5);
+  assert.equal(E.mergeTrip(ws.trips['croatia-2027'], conf).tentative, false);
+});
+
+test('scores and eat & drink: fit score, Krabi places with dishes and bars, merge and delete', () => {
+  assert.equal(E.fitScore(null), null);
+  assert.ok(E.fitScore({ must: 5, reviews: 4.8, touristy: 1, effort: 1, cost: 1 }) > 9);
+  assert.ok(E.fitScore({ must: 5, reviews: 4.8, touristy: 3, effort: 5, cost: 1 }) < E.fitScore({ must: 5, reviews: 4.8, touristy: 3, effort: 1, cost: 1 }), 'tiring scores lower');
+  const t = createKrabi2026Trip();
+  const { food, bar } = E.placesByKind(t);
+  assert.ok(food.length >= 10 && bar.length >= 4);
+  assert.ok(food.every((p) => p.dishes), 'every food place lists dishes');
+  assert.ok(food.some((p) => /PLANT-ERIAN/.test(p.name)));
+  assert.ok(E.fitScore(food[0].score) >= E.fitScore(food.at(-1).score), 'sorted best first');
+  const scored = Object.values(t.stops).filter((s) => s.score);
+  assert.ok(scored.length >= 35, 'stops and ideas carry scores');
+  const a = E.upsertPlace(t, { name: 'Night bar', kind: 'bar' }, 'Karan', NOW + 1);
+  const b = E.updateStop(t, 'kr-d2-1', { score: { must: 3 } }, 'Radhika', NOW + 2);
+  const m = E.mergeTrip(a, b);
+  assert.ok(m.places.some((p) => p.name === 'Night bar'));
+  assert.equal(m.stops['kr-d2-1'].score.must, 3);
+  assert.equal(m.stops['kr-d2-1'].score.reviews, 4.6, 'other score fields kept');
+  const id = a.places.find((p) => p.name === 'Night bar').id;
+  assert.ok(!E.mergeTrip(E.deletePlace(m, id), a).places.some((p) => p.id === id));
+});
