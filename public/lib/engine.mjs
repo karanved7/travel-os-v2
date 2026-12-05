@@ -260,6 +260,10 @@ export function swapStops(trip, aId, bId, actor = 'Karan', ts = Date.now()) {
   const b = next.stops[bId];
   [a.day, b.day] = [b.day, a.day];
   [a.order, b.order] = [b.order, a.order];
+  for (const x of [a, b]) {
+    if (x.day == null) { x.droppedByUser = true; x.addedByUser = false; }
+    else if ((x === a ? b : a).day == null) { x.addedByUser = true; x.droppedByUser = false; }
+  }
   stamp(a, actor, ts);
   stamp(b, actor, ts);
   return next;
@@ -272,6 +276,8 @@ export function moveStop(trip, id, day, actor = 'Karan', ts = Date.now()) {
   const s = next.stops[id];
   const target = day == null ? null : Number(day);
   if (s.day === target) return trip;
+  if (target == null && s.day != null) s.droppedByUser = true;
+  if (target != null && s.day == null) { s.addedByUser = true; s.droppedByUser = false; }
   s.day = target;
   s.order = maxOrder(next, target) + 1;
   stamp(s, actor, ts);
@@ -553,6 +559,7 @@ export function placeInDay(trip, id, dayNum, when = '', actor = 'Karan', ts = Da
   const next = structuredClone(trip);
   const s = next.stops[id];
   if (when && !s.time) s.when = when;
+  if (s.day == null) { s.addedByUser = true; s.droppedByUser = false; }
   s.day = Number(dayNum);
   const h = stopHour(s) ?? 12;
   const others = dayStops(next, s.day).filter((x) => x.id !== id);
@@ -578,6 +585,132 @@ export function addPlaceToDay(trip, placeId, dayNum, band = 'evening', actor = '
   next.stops[id].score = p.score || null;
   next.stops[id].zone = p.zone || '';
   return placeInDay(next, id, dayNum, when, actor, ts);
+}
+
+// ---------------------------------------------------------------- food for a day
+/** Where to eat near the day's stops (best first, not already on the day) and a must-try dish. */
+export function dayFood(trip, dayNum) {
+  const stops = dayStops(trip, dayNum);
+  const zones = new Set(stops.map((s) => s.zone).filter(Boolean));
+  const used = stops.map((s) => `${s.title} ${s.veg || ''}`.toLowerCase()).join(' | ');
+  const first = (n) => String(n).toLowerCase().split(' (')[0].split(' & ')[0];
+  const near = (trip.places || []).filter((p) => p.zone && zones.has(p.zone) && !used.includes(first(p.name)))
+    .sort((a, b) => (fitScore(b.score) ?? 0) - (fitScore(a.score) ?? 0));
+  const eat = near.filter((p) => p.kind !== 'bar').slice(0, 2);
+  const bar = near.find((p) => p.kind === 'bar') || null;
+  const list = trip.mustTry || [];
+  const dish = list.length ? list[(dayNum - 1) % list.length] : null;
+  return { eat, bar, dish };
+}
+
+// ---------------------------------------------------------------- deal-breaker risks
+const DIVE = /scuba|dive|diving|snorkel(?!ing tour)/i;
+const DIVE_ONLY = /scuba|\bdives?\b|diving/i;
+const FLIGHT = /\bflight\b|\bfly\b|flies|\bFZ ?\d|\bEK ?\d|airport|KBV|DXB/i;
+/**
+ * Only things that can break the trip: flying too soon after diving, a night with no bed,
+ * a cancel/choose deadline about to pass, an overdue must-do task, a hard hike stacked on a dive day,
+ * and heavy rain forecast on a top must-do. Max 4, most urgent first.
+ */
+export function tripRisks(trip, todayYmd, wx = {}) {
+  const out = [];
+  const n = tripDayCount(trip);
+  if (!trip || !n) return out;
+  // 1. Flying after diving (DAN: 18 h after multiple dives; we flag a flight the same or next day).
+  for (let d = 1; d <= n; d++) {
+    const dives = dayStops(trip, d).filter((s) => DIVE_ONLY.test(s.title) && !/pool/i.test(s.title));
+    if (!dives.length) continue;
+    for (const dd of [d, d + 1]) {
+      const fl = dayStops(trip, dd).find((s) => FLIGHT.test(s.title) && !/arrival/i.test(s.title));
+      const flyNote = String(trip.days?.[dd]?.base || '');
+      if (fl || (/flies/i.test(flyNote) && dd > 0)) {
+        out.push({ level: 'high', kind: 'dive-fly', day: d, text: `Diving on ${dayLabel(trip, d)} and a flight ${dd === d ? 'the same day' : 'the next day'}. Leave 18–24 h after the last dive before flying.` });
+        break;
+      }
+    }
+  }
+  // 2. Hard hike on a dive day.
+  for (let d = 1; d <= n; d++) {
+    const st = dayStops(trip, d);
+    const hard = st.find((s) => Number(s.score?.effort) >= 5 || /hike|trek|summit|crest|trolltunga/i.test(s.title));
+    const dive = st.find((s) => DIVE_ONLY.test(s.title));
+    if (hard && dive) out.push({ level: 'high', kind: 'hike-dive', day: d, text: `${hard.title} and ${dive.title} on the same day (${dayLabel(trip, d)}). Split them.` });
+  }
+  // 3. Nights with no bed booked (only for trips that have bookings).
+  const stays = (trip.bookings || []).filter((b) => b.kind === 'stay' && b.checkIn && b.checkOut && !/cancel|action/i.test(b.status || ''));
+  if (stays.length && !trip.tentative) {
+    const gaps = [];
+    for (let d = 1; d < n; d++) {
+      const night = dayYmd(trip, d);
+      if (night < todayYmd) continue;
+      if (!stays.some((b) => b.checkIn <= night && night < b.checkOut && !/to cancel/i.test(b.status || ''))) gaps.push(night);
+    }
+    const pending = (trip.bookings || []).find((b) => b.kind === 'stay' && /action/i.test(b.status || ''));
+    if (gaps.length) out.push({ level: 'high', kind: 'no-bed', text: `No bed booked for ${gaps.length} night${gaps.length === 1 ? '' : 's'} (${formatYmd(gaps[0])}${gaps.length > 1 ? ` – ${formatYmd(gaps.at(-1))}` : ''}).${pending ? ` ${pending.nextStep || ''}` : ''}`, bookingId: pending?.id || '' });
+  }
+  // 4. Cancel / choose deadlines within 48 h.
+  const soon = addDays(todayYmd, 2);
+  for (const b of trip.bookings || []) {
+    if (!b.deadline || !isOpenBooking(b)) continue;
+    const day = b.deadline.slice(0, 10);
+    if (day >= todayYmd && day <= soon) out.push({ level: 'high', kind: 'deadline', bookingId: b.id, text: `${b.nextStep || b.service}: deadline ${formatYmd(day)} ${b.deadline.slice(11, 16)}.` });
+  }
+  // 5. Overdue to-dos.
+  const late = (trip.todos || []).filter((x) => !x.done && x.due && x.due < todayYmd);
+  if (late.length) out.push({ level: 'high', kind: 'overdue', text: `${late.length} overdue: ${late[0].text}${late.length > 1 ? ` (+${late.length - 1} more)` : ''}`, todoId: late[0].id });
+  // 6. Heavy rain on a top must-do in the forecast.
+  for (const [d, w] of Object.entries(wx || {})) {
+    if (dayYmd(trip, Number(d)) < todayYmd || w.rain < 70) continue;
+    const top = dayStops(trip, Number(d)).find((s) => Number(s.score?.must) >= 5 && !s.done && /hike|island|tour|beach|boat|dive|scuba|climb|viewpoint|lagoon|sunrise/i.test(s.title));
+    if (top) out.push({ level: 'high', kind: 'rain', day: Number(d), text: `${w.rain}% rain forecast for ${top.title} (${dayLabel(trip, Number(d))}). Consider swapping days.` });
+  }
+  const rank = { deadline: 0, 'dive-fly': 1, 'no-bed': 2, overdue: 3, 'hike-dive': 4, rain: 5 };
+  return out.sort((a, b) => rank[a.kind] - rank[b.kind]).slice(0, 4);
+}
+
+// ---------------------------------------------------------------- taste (learned from what you keep, add and drop)
+/**
+ * Learns from every trip: stops you ticked done or pulled in from Ideas (kept), and stops you pushed
+ * out to Ideas (dropped). Returns averages of the score dimensions and a plain summary. Needs a few signals.
+ */
+export function learnTaste(ws) {
+  const kept = [];
+  const dropped = [];
+  for (const t of Object.values(ws?.trips || {})) {
+    for (const s of Object.values(t.stops || {})) {
+      if (!s.score) continue;
+      if (s.droppedByUser && s.day == null) dropped.push(s.score);
+      else if ((s.done && s.doneBy) || s.addedByUser) kept.push(s.score);
+    }
+  }
+  const avg = (arr, k) => { const v = arr.map((x) => Number(x[k])).filter((x) => x > 0); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const dims = ['effort', 'cost', 'touristy', 'must', 'reviews'];
+  const taste = { signals: kept.length + dropped.length, kept: {}, dropped: {}, notes: [] };
+  for (const k of dims) { taste.kept[k] = avg(kept, k); taste.dropped[k] = avg(dropped, k); }
+  if (taste.signals >= 3) {
+    const diff = (k) => (taste.kept[k] != null && taste.dropped[k] != null ? taste.kept[k] - taste.dropped[k] : null);
+    if ((diff('touristy') ?? 0) <= -0.8) taste.notes.push('You drop the touristy spots: crowds count against a place.');
+    if ((diff('effort') ?? 0) <= -0.8) taste.notes.push('You skip the most tiring options: hard hikes score lower.');
+    if ((diff('effort') ?? 0) >= 0.8) taste.notes.push('You go for the active options: effort is not a minus.');
+    if ((diff('cost') ?? 0) <= -0.7) taste.notes.push('You drop pricey extras: cost counts more.');
+    if ((diff('must') ?? 0) >= 0.8) taste.notes.push('You keep the true must-dos and cut fillers.');
+  }
+  return taste;
+}
+
+/** fitScore tuned to the learned taste (leans further the way your choices lean). */
+export function personalFit(score, taste) {
+  const base = fitScore(score);
+  if (base == null || !taste || taste.signals < 3) return base;
+  let adj = 0;
+  const k = taste.kept;
+  const d = taste.dropped;
+  for (const dim of ['touristy', 'effort', 'cost']) {
+    if (k[dim] == null || d[dim] == null || score[dim] == null) continue;
+    const lean = d[dim] - k[dim]; // >0: you prefer lower values
+    adj -= Math.max(-1, Math.min(1, lean / 2)) * (Number(score[dim]) - 3) * 0.25;
+  }
+  return Math.max(0, Math.min(10, Math.round((base + adj) * 10) / 10));
 }
 
 // ---------------------------------------------------------------- spend estimate
@@ -675,7 +808,8 @@ export function addExpense(trip, fields, actor = 'Karan', ts = Date.now()) {
     category: SPEND_CAT_IDS.has(fields.category) ? fields.category : guessSpendCategory(fields.note),
     note: String(fields.note || '').trim(),
     date: fields.date || ymd(new Date(ts)),
-    paidBy: fields.paidBy || actor
+    paidBy: fields.paidBy || actor,
+    ...(fields.prepaid ? { prepaid: true } : {})
   }, actor, ts));
   return next;
 }
@@ -820,7 +954,8 @@ export function dayBrief(trip, dayNum) {
   const deadlines = [
     ...(trip.bookings || []).filter((b) => isOpenBooking(b) && soon(b.deadline)).map((b) => ({ text: b.nextStep || b.service, at: b.deadline })),
     ...(trip.todos || []).filter((t) => !t.done && t.due === date).map((t) => ({ text: t.text, at: t.due }))
-  ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  ].sort((a, b) => String(a.at).localeCompare(String(b.at)))
+    .filter((x, i, all) => { const k = (v) => String(v.text).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 18); return all.findIndex((y) => k(y) === k(x)) === i; });
   return { dayNum, date, label: formatYmd(date), base: trip.days?.[dayNum]?.base || '', first, cash, deadlines, count: stops.length };
 }
 

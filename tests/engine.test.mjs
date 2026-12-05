@@ -104,10 +104,18 @@ test('Krabi seed: new plan, Tiger Cave out, Dragon Crest and scuba on different 
     assert.ok(!(/Dragon Crest/.test(txt) && /Scuba/.test(txt)), `Dragon Crest and scuba share day ${d}`);
   }
   assert.match(day(2), /^Din Daeng Doi sunrise \| Ao Thalane mangrove kayak/, 'Saturday: sunrise, then the kayak');
-  assert.match(day(3), /Scuba/);
+  assert.match(day(1), /Monkey Trail/, 'Monkey Trail moved to Friday');
+  assert.match(day(2), /Scuba day 1: pool/, 'Saturday ends with the pool session');
+  assert.match(day(3), /^Scuba day 2: 2 boat dives/, 'Sunday is the dive day');
   assert.match(day(4), /^Dragon Crest/, 'Dragon Crest the day after scuba');
-  assert.match(day(6), /Longtail to Railay.*Rock climbing.*Railay West.*Longtail back/, 'Railay is one full day trip with climbing');
-  assert.match(String(t.days[6].base), /Blue Tara/, 'no Railay overnight');
+  assert.match(day(4), /Reeve Beach Club/, 'Reeve back on Monday evening');
+  assert.match(day(5), /Longtail to Railay.*Rock climbing.*Princess Lagoon.*Railay West.*Longtail back/, 'Railay is one full day trip with climbing');
+  assert.match(String(t.days[5].base), /Blue Tara/, 'no Railay overnight');
+  assert.match(day(6), /^Hong Island/, 'Hong Island swapped to Wednesday');
+  assert.match(day(8), /4 Islands/, '4 Islands in the Friday afternoon, not a full day');
+  assert.doesNotMatch(day(8), /7 Islands/);
+  assert.ok(E.poolStops(t).some((s) => /7 Islands/.test(s.title)) && E.poolStops(t).some((s) => /Scuba day 3/.test(s.title)), '7 Islands and scuba day 3 kept as ideas');
+  assert.ok(Object.values(t.stops).some((s) => s.day === 12 && /Emerald Pool/.test(s.title)), 'Emerald Pool stays on Tue 22');
   assert.match(String(t.days[7].base), /Phi Phi/, 'the night of 17 Dec is on Phi Phi');
   for (let d = 9; d <= 14; d++) assert.doesNotMatch(day(d), /Din Daeng Doi|Ao Thalane/, 'not repeated on the solo days');
   assert.match(day(8), /Speedboat to Ao Nang/);
@@ -531,17 +539,16 @@ test('scores and eat & drink: fit score, Krabi places with dishes and bars, merg
   assert.ok(!E.mergeTrip(E.deletePlace(m, id), a).places.some((p) => p.id === id));
 });
 
-test('round 3: Reeve out, gaps and nearby picks, add to the right slot, prepaid spend + estimate, todo links, pasted lists', () => {
+test('round 3: gaps and nearby picks, add to the right slot, prepaid spend + estimate, todo links, pasted lists', () => {
   const t = createKrabi2026Trip();
-  assert.ok(!E.dayStops(t, 4).some((s) => /Reeve/.test(s.title)), 'Reeve Beach Club cancelled');
-  assert.ok(E.poolStops(t).some((s) => /Reeve/.test(s.title)), 'kept in Ideas');
-  const mon = E.daySuggestions(t, 4);
-  const eve = mon.gaps.find((g) => g.band === 'evening');
-  assert.ok(eve?.pick, 'free Monday evening gets a pick');
-  const added = E.addPlaceToDay(t, eve.pick.id, 4, 'evening', 'Radhika', NOW);
-  const last = E.dayStops(added, 4).at(-1);
+  assert.ok(E.dayStops(t, 4).some((s) => /Reeve/.test(s.title)), 'Reeve Beach Club back on Monday');
+  const sat = E.daySuggestions(t, 2);
+  const eve = sat.gaps.find((g) => g.band === 'evening');
+  assert.ok(eve?.pick, 'free Saturday evening gets a pick');
+  const added = E.addPlaceToDay(t, eve.pick.id, 2, 'evening', 'Radhika', NOW);
+  const last = E.dayStops(added, 2).at(-1);
   assert.match(last.title, /^(Dinner|Drinks) at /);
-  assert.ok(!E.daySuggestions(added, 4).gaps.some((g) => g.band === 'evening'), 'gap filled');
+  assert.ok(!E.daySuggestions(added, 2).gaps.some((g) => g.band === 'evening'), 'gap filled');
   // A morning idea dropped into a day lands before the afternoon stops.
   const klong = E.poolStops(t).find((s) => /Klong Root/.test(s.title));
   const placed = E.placeInDay({ ...t, stops: { ...t.stops, [klong.id]: { ...klong, when: 'morning' } } }, klong.id, 10, '', 'Karan', NOW);
@@ -559,4 +566,43 @@ test('round 3: Reeve out, gaps and nearby picks, add to the right slot, prepaid 
   assert.ok(t.todos.filter((x) => x.link).length >= 8, 'to-dos say where to book');
   assert.match(t.todos.find((x) => x.id === 'kr-td-tdac').link, /^https:\/\/tdac\.immigration\.go\.th/);
   assert.deepEqual(E.splitPastedList('Packing\n☐ Sunscreen\n☑ Hat\n- [ ] Charger\n• Dry bag\n1. Passport'), ['Sunscreen', 'Hat', 'Charger', 'Dry bag', 'Passport']);
+});
+
+test('round 4: heads-up risks, food per day, learning what you like', () => {
+  const t = createKrabi2026Trip();
+  const risks = E.tripRisks(t, '2026-12-05');
+  assert.ok(risks.some((r) => r.kind === 'no-bed' && /21 Dec/.test(r.text)), 'the unbooked mainland nights are flagged');
+  assert.ok(risks.length <= 4);
+  assert.ok(!E.tripRisks({ ...t, tentative: true }, '2026-12-05').some((r) => r.kind === 'no-bed'), 'no bed nagging on idea trips');
+  // A dive the day before a flight is a deal breaker.
+  const dive = Object.values(t.stops).find((s) => /Scuba day 2/.test(s.title));
+  const flyNext = { ...t, days: { ...t.days, 4: { ...t.days[4], base: 'flies home' } } };
+  assert.ok(E.tripRisks(flyNext, '2026-12-05').some((r) => r.kind === 'dive-fly' && r.day === dive.day));
+  // A hike stacked on a dive day is flagged.
+  const dc = Object.values(t.stops).find((s) => /Dragon Crest/.test(s.title));
+  const stacked = { ...t, stops: { ...t.stops, [dc.id]: { ...dc, day: 3, order: 9 } } };
+  assert.ok(E.tripRisks(stacked, '2026-12-05').some((r) => r.kind === 'hike-dive'));
+
+  for (let d = 1; d <= 8; d++) {
+    const f = E.dayFood(t, d);
+    assert.ok(f.dish?.dish, `must-try dish on day ${d}`);
+    assert.ok(f.eat.length + (f.bar ? 1 : 0) >= 1, `somewhere to eat on day ${d}`);
+  }
+  assert.ok(t.mustTry.length >= 10);
+  assert.ok(E.placesByKind(t).bar.length >= 7);
+
+  // Taste: ticking off easy, cheap things and dropping touristy ones teaches the app.
+  let ws = { trips: [t] };
+  assert.equal(E.learnTaste(ws).notes.length, 0);
+  const tt = structuredClone(t);
+  const pool = Object.values(tt.stops).filter((s) => s.score).slice(0, 4);
+  for (const s of pool) tt.stops[s.id] = { ...s, day: null, droppedByUser: true, score: { ...s.score, touristy: 5, effort: 2 } };
+  const keep = Object.values(tt.stops).filter((s) => s.day && s.score).slice(0, 4);
+  for (const s of keep) tt.stops[s.id] = { ...s, done: true, doneBy: 'Radhika', score: { ...s.score, touristy: 1 } };
+  ws = { trips: [tt] };
+  const taste = E.learnTaste(ws);
+  assert.ok(taste.signals >= 3);
+  assert.ok(taste.notes.some((n) => /touristy/i.test(n)), taste.notes.join(' / '));
+  const crowd = { must: 4, reviews: 4, touristy: 5, effort: 2, cost: 2 };
+  assert.ok(E.personalFit(crowd, taste) < E.fitScore(crowd), 'touristy picks score lower for her');
 });

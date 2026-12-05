@@ -34,7 +34,13 @@ function load(key, fallback) {
     return structuredClone(fallback);
   }
 }
+let saveTimer = 0;
 function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 250);
+}
+function saveNow() {
+  clearTimeout(saveTimer);
   try {
     localStorage.setItem(LS.ws, JSON.stringify(ws));
     localStorage.setItem(LS.dirty, String(dirtyGen));
@@ -152,9 +158,12 @@ function schedulePush(delay = 400) {
 }
 
 function adoptRemote(remote, remoteRev) {
+  const before = E.workspaceDigest(ws);
   const merged = E.mergeWorkspace(remote, ws);
-  const needsPush = E.workspaceDigest(merged) !== E.workspaceDigest(remote);
-  ws = E.ensureWorkspace(merged, []);
+  const mergedDigest = E.workspaceDigest(merged);
+  const needsPush = mergedDigest !== E.workspaceDigest(remote);
+  ui.remoteChanged = mergedDigest !== before;
+  ws = ui.remoteChanged ? E.ensureWorkspace(merged, []) : ws;
   rev = remoteRev || rev;
   ui.lastSyncAt = Date.now();
   localStorage.setItem(LS.synced, String(ui.lastSyncAt));
@@ -184,7 +193,7 @@ async function push() {
     if (dirtyGen === sentGen && !stillNeeds) dirtyGen = 0;
     save();
     ui.sync = 'ok';
-    softRender();
+    if (ui.remoteChanged) softRender();
     if (dirtyGen) schedulePush(300);
   } catch {
     ui.sync = 'off';
@@ -205,7 +214,7 @@ async function pull(full = false) {
     if (!data.ok) throw new Error('bad');
     if (data.workspace && !ui.inFlight) {
       const needsPush = adoptRemote(data.workspace, data.revision);
-      softRender();
+      if (ui.remoteChanged) softRender();
       if (needsPush || dirtyGen) schedulePush(100);
     } else {
       ui.lastSyncAt = Date.now();
@@ -221,7 +230,8 @@ async function pull(full = false) {
 function startSync() {
   pull(true);
   setInterval(() => { if (!document.hidden) pull(); }, POLL_MS);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(true); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); else pull(true); });
+  window.addEventListener('pagehide', saveNow);
   window.addEventListener('online', () => pull(true));
   window.addEventListener('offline', () => { ui.sync = 'off'; renderSync(); });
 }
@@ -359,8 +369,14 @@ function thumbHtml(t, item, cls = 'thumb') {
   const ph = photoFor(photoQuery(t, item));
   return ph ? `<img class="${cls}" src="${esc(ph.u)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />` : '';
 }
+let tasteCache = { key: '', taste: null };
+function taste() {
+  const key = E.workspaceDigest(ws);
+  if (tasteCache.key !== key) tasteCache = { key, taste: E.learnTaste(ws) };
+  return tasteCache.taste;
+}
 function scoreChip(score) {
-  const f = E.fitScore(score);
+  const f = E.personalFit(score, taste());
   if (f == null) return '';
   return `<span class="score ${f >= 8 ? 's-hi' : f >= 6.5 ? 's-mid' : 's-lo'}" title="Score out of 10">${f.toFixed(1)}</span>`;
 }
@@ -389,6 +405,12 @@ function scoreEditor(score, attr) {
     </div></details>`;
 }
 
+function renderRisks(risks) {
+  if (!risks.length) return '';
+  const icon = { deadline: '⏰', 'dive-fly': '✈️', 'no-bed': '🛏', overdue: '📋', 'hike-dive': '⚠️', rain: '🌧️' };
+  return `<div class="card risks"><div class="risks-head">Heads-up</div>${risks.map((r) => `<button class="risk" data-act="risk" data-kind="${r.kind}" data-booking="${esc(r.bookingId || '')}" data-day="${r.day || ''}"><span>${icon[r.kind] || '⚠️'}</span><span class="grow">${esc(r.text)}</span><span class="go">›</span></button>`).join('')}</div>`;
+}
+
 function renderTripInfo(t) {
   if (!t.tentative || !t.draft) return '';
   const d = t.draft;
@@ -402,10 +424,12 @@ function renderTripInfo(t) {
 function renderPlan(t) {
   const { ymd: now, hour } = today(t);
   const { upcoming, past } = E.orderedDays(t, now);
-  let html = renderTripInfo(t);
+  const risks = E.tripRisks(t, now, tripWx(t));
+  let html = renderRisks(risks) + renderTripInfo(t);
 
   const open = (t.bookings || []).filter(E.isOpenBooking);
-  if (open.length) {
+  const riskShowsBookings = risks.some((r) => r.bookingId);
+  if (open.length && !riskShowsBookings) {
     const soonest = open.filter((b) => b.deadline).sort((a, b) => a.deadline.localeCompare(b.deadline))[0];
     html += `<button class="nudge" data-act="tab" data-tab="stays">⚠️ ${open.length} booking${open.length === 1 ? '' : 's'} to sort${soonest ? ` · next by ${esc(E.formatYmd(soonest.deadline.slice(0, 10)))}` : ''}<span class="arrow">›</span></button>`;
   }
@@ -482,6 +506,7 @@ function renderDay(t, d, status, prevBase, now, wx = {}, tips = []) {
       ${sub}${tipHtml}
       <div class="day-body">${rows || '<div class="empty">Nothing planned yet. Tap + or drag an idea here.</div>'}</div>
       ${renderGaps(t, d)}
+      ${renderDayFood(t, d)}
       ${ui.addingDay === d ? renderAddRow(d) : ''}
     </article>`;
 }
@@ -534,6 +559,18 @@ function placeSheet(id) {
       ${p.id ? `<button class="btn btn-danger" data-act="place-del" data-id="${esc(p.id)}">Delete</button>` : ''}
     </div>
   `, `place:${p.id}`);
+}
+
+function renderDayFood(t, d) {
+  const f = E.dayFood(t, d);
+  if (!f.eat.length && !f.bar && !f.dish) return '';
+  const short = (n) => esc(String(n).split(' (')[0].split(' & ')[0]);
+  const chips = [
+    ...f.eat.map((p) => `<button class="food-chip" data-act="place" data-id="${esc(p.id)}">🥗 ${short(p.name)}</button>`),
+    ...(f.bar ? [`<button class="food-chip" data-act="place" data-id="${esc(f.bar.id)}">🍹 ${short(f.bar.name)}</button>`] : []),
+    ...(f.dish ? [`<button class="food-chip dish" data-act="dish" data-i="${(t.mustTry || []).indexOf(f.dish)}">⭐ Try: ${esc(f.dish.dish)}</button>`] : [])
+  ];
+  return `<div class="nearby food-row"><span class="muted small">Eat</span>${chips.join('')}</div>`;
 }
 
 function renderGaps(t, d) {
@@ -854,6 +891,12 @@ function renderMore(t) {
     <button class="list-btn" data-act="ai-plan"><span>✨</span><span class="grow"><div><b>Plan a trip with AI</b></div><div class="sub">Builds a research prompt from your preferences</div></span><span class="go">›</span></button>
     <button class="list-btn" data-act="copy-plan"><span>⧉</span><span class="grow"><div><b>Copy this trip as text</b></div><div class="sub">To share or edit elsewhere</div></span></button>
   </div>`;
+  const tst = taste();
+  html += `<div class="section-label">What the app has learned</div><div class="card card-pad">${tst.notes.length ? `<ul class="pref-list">${tst.notes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><div class="muted small">From ${tst.signals} choices. Scores and suggestions now lean this way, and it goes into every new trip plan.</div>` : `<div class="muted small">Learns from what you tick done, add from Ideas and drag out. ${tst.signals ? `${tst.signals} choice${tst.signals === 1 ? '' : 's'} so far; ` : ''}after a few it starts tuning scores and future trips to you.</div>`}</div>`;
+  html += `<div class="section-label">Connect</div><div class="card">
+    <button class="list-btn" data-act="gmail"><span>✉️</span><span class="grow"><div><b>Import bookings from Gmail</b></div><div class="sub">${prefs.googleClientId ? 'Ready on this phone' : 'One-time Google setup'}</div></span><span class="go">›</span></button>
+    <button class="list-btn" data-act="tab" data-tab="pack"><span>📋</span><span class="grow"><div><b>Packing from Google Keep</b></div><div class="sub">Copy the note, then Packing › Paste a list</div></span><span class="go">›</span></button>
+  </div>`;
   html += `<div class="section-label">Our travel preferences <button data-act="edit-prefs">Edit</button></div><div class="card"><ul class="pref-list" style="padding-top:8px">${prefsList.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>`;
   html += `<div class="section-label">This phone</div><div class="card card-pad">
     <div class="field"><label>Who is using it</label><div class="chips">${(t.travelers || ['Karan', 'Radhika']).map((n) => `<button class="chip ${who() === n ? 'is-on' : ''}" data-act="who" data-name="${esc(n)}">${esc(n)}</button>`).join('')}</div></div>
@@ -1043,7 +1086,7 @@ function buildAiPrompt() {
   const t = trip();
   const improve = $('[data-ai="improve"]')?.checked;
   if (improve) {
-    return E.buildPlanPrompt({ destination: t.destination || t.name, startDate: t.startDate, days: E.tripDayCount(t), preferences: ws.preferences?.items || [], existingPlan: E.tripToPlanText(t) });
+    return E.buildPlanPrompt({ destination: t.destination || t.name, startDate: t.startDate, days: E.tripDayCount(t), preferences: [...(ws.preferences?.items || []), ...(taste()?.notes || [])], existingPlan: E.tripToPlanText(t) });
   }
   return E.buildPlanPrompt({
     destination: $('[data-ai="dest"]').value.trim() || 'somewhere new',
@@ -1213,6 +1256,24 @@ document.addEventListener('click', (ev) => {
       commitTrip(next, `Added to ${E.dayLabel(t, day)}`);
       break;
     }
+    case 'risk': {
+      if (el.dataset.booking) { prefs.tab = 'stays'; savePrefs(); render(); bookingSheet(el.dataset.booking); break; }
+      if (el.dataset.kind === 'overdue') { prefs.tab = 'pack'; prefs.packSeg = 'todo'; savePrefs(); window.scrollTo(0, 0); render(); break; }
+      if (el.dataset.day) document.querySelector(`.day[data-day="${el.dataset.day}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
+    }
+    case 'dish': {
+      const x = (t.mustTry || [])[Number(el.dataset.i)];
+      if (x) openSheet(`<h2>${esc(x.dish)}</h2><p>${esc(x.tip || '')}</p>${x.where ? `<p class="muted small">Good at: ${esc(x.where)}</p>` : ''}<p class="muted small">Show the chef card (Kit › Kit) so they make it without fish or oyster sauce.</p>`, 'dish');
+      break;
+    }
+    case 'gmail': gmailSheet(); break;
+    case 'gmail-save-id': {
+      const v = ($('#sheet-body [data-gid]')?.value || '').trim();
+      prefs.googleClientId = v; savePrefs(); gmailSheet(); break;
+    }
+    case 'gmail-scan': gmailScan(); break;
+    case 'gmail-add': gmailAdd(); break;
     case 'wx-pack': commitTrip(E.addExtra(t, el.dataset.text, who()), 'Added to packing'); break;
     case 'kit-seg': prefs.kitSeg = el.dataset.seg; savePrefs(); render(); break;
     case 'spend-edit': spendSheet(id); break;
@@ -1597,6 +1658,111 @@ function endDrag(cancelled = false) {
   } else if (ui.needsRender) {
     render();
   }
+}
+
+// ------------------------------------------------------------------ Gmail import (read-only, on this phone)
+// Uses Google's own sign-in (Google Identity Services) with gmail.readonly. Needs a Google OAuth
+// client ID made once in Google Cloud (free). The token stays in memory on this phone only.
+let gmailToken = null;
+let gmailFound = [];
+function gmailSheet() {
+  const t = trip();
+  const id = prefs.googleClientId || '';
+  openSheet(`<h2>Import bookings from Gmail</h2>
+    ${id ? `<p class="muted small" style="margin-top:-6px">Signs in with Google on this phone (read-only), finds booking emails for ${esc(t.name)}, and lets you pick what to add to Stays and Spend. Nothing is sent anywhere else.</p>
+      <div class="actions"><button class="btn btn-primary" data-act="gmail-scan">Sign in and scan</button></div>
+      <div id="gmail-results"></div>
+      <details class="zone"><summary><span class="small">Google client ID</span><span class="muted small">▾</span></summary><div style="padding:8px 14px"><input data-gid value="${esc(id)}" /><button class="btn btn-sm" data-act="gmail-save-id" style="margin-top:8px">Save</button></div></details>`
+    : `<p class="small">One-time setup (5 minutes, free), done by whoever owns the Gmail:</p>
+      <ol class="small setup">
+        <li>Open <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener">Google Cloud › Gmail API</a> and tap <b>Enable</b> (create a project if asked).</li>
+        <li>Go to <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Google Auth Platform</a> › Get started. App name "Travel OS", audience <b>External</b>. Under <b>Audience › Test users</b>, add Karan's and Radhika's Gmail.</li>
+        <li><a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients › Create client</a> › Web application. Authorised JavaScript origin: <b>${esc(location.origin)}</b>.</li>
+        <li>Copy the <b>Client ID</b> and paste it here.</li>
+      </ol>
+      <div class="field"><label>Google client ID</label><input data-gid placeholder="1234-abc.apps.googleusercontent.com" /></div>
+      <div class="actions"><button class="btn btn-primary" data-act="gmail-save-id">Save</button></div>`}`, 'gmail');
+}
+function loadGis() {
+  if (window.google?.accounts?.oauth2) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://accounts.google.com/gsi/client';
+    sc.onload = resolve;
+    sc.onerror = () => reject(new Error('Could not load Google sign-in'));
+    document.head.appendChild(sc);
+  });
+}
+function gmailAuth() {
+  return new Promise((resolve, reject) => {
+    const client = window.google.accounts.oauth2.initTokenClient({
+      client_id: prefs.googleClientId,
+      scope: 'https://www.googleapis.com/auth/gmail.readonly',
+      callback: (r) => (r.error ? reject(new Error(r.error)) : resolve(r.access_token))
+    });
+    client.requestAccessToken();
+  });
+}
+const b64 = (d) => { try { return decodeURIComponent(escape(atob(String(d).replace(/-/g, '+').replace(/_/g, '/')))); } catch { return ''; } };
+function mailText(payload) {
+  const parts = [];
+  const walk = (p) => { if (!p) return; if (p.body?.data && /text\/(plain|html)/.test(p.mimeType || '')) parts.push({ type: p.mimeType, text: b64(p.body.data) }); (p.parts || []).forEach(walk); };
+  walk(payload);
+  const plain = parts.find((x) => x.type === 'text/plain');
+  if (plain) return plain.text;
+  const html = parts.find((x) => x.type === 'text/html');
+  return html ? html.text.replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, '\n').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\n\s*\n+/g, '\n') : '';
+}
+async function gmailScan() {
+  const box = $('#gmail-results');
+  const t = trip();
+  try {
+    box.innerHTML = '<p class="muted small">Signing in…</p>';
+    await loadGis();
+    gmailToken = gmailToken || await gmailAuth();
+    const place = String(t.destination || t.name).split(/[,&]/)[0].trim();
+    const q = `(booking OR confirmation OR confirmed OR itinerary OR e-ticket OR reservation OR voucher) (${place} OR ${t.name.split(' ')[0]}) newer_than:1y`;
+    box.innerHTML = '<p class="muted small">Searching your inbox…</p>';
+    const H = { Authorization: `Bearer ${gmailToken}` };
+    const list = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=25&q=${encodeURIComponent(q)}`, { headers: H }).then((r) => r.json());
+    if (list.error) throw new Error(list.error.message);
+    const codes = new Set((t.bookings || []).map((b) => String(b.code || '').toUpperCase()).join(' ').split(/[^A-Z0-9]+/).filter((x) => x.length >= 5));
+    gmailFound = [];
+    for (const m of list.messages || []) {
+      const msg = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`, { headers: H }).then((r) => r.json());
+      const subject = (msg.payload?.headers || []).find((h) => /^subject$/i.test(h.name))?.value || '';
+      const parsed = E.parseBookingText(`${subject}\n${mailText(msg.payload)}`);
+      if (!parsed || (!parsed.code && !parsed.amount)) continue;
+      const known = parsed.code && codes.has(String(parsed.code).toUpperCase());
+      gmailFound.push({ ...parsed, subject, known, id: m.id });
+    }
+    box.innerHTML = gmailFound.length ? `<div class="card" style="box-shadow:none;border:1px solid var(--line)">${gmailFound.map((x, i) => `<label class="contact"><input type="checkbox" data-gm="${i}" ${x.known ? '' : 'checked'} /><span class="grow"><b>${esc(x.service || x.subject)}</b><div class="muted small">${esc([x.dates, x.code, x.amount].filter(Boolean).join(' · '))}${x.known ? ' · already in Stays' : ''}</div></span></label>`).join('')}</div>
+      <div class="field" style="margin-top:10px"><label><input type="checkbox" data-gm-spend checked /> Also add amounts to Spend (as booked ahead)</label></div>
+      <div class="actions"><button class="btn btn-primary" data-act="gmail-add">Add selected</button></div>` : '<p class="muted small">No booking emails found for this trip.</p>';
+  } catch (err) {
+    gmailToken = null;
+    box.innerHTML = `<p class="small" style="color:var(--danger)">${esc(err.message || 'Gmail scan failed')}. Check the client ID and that this Gmail is a test user.</p>`;
+  }
+}
+function gmailAdd() {
+  let t = trip();
+  const withSpend = $('#sheet-body [data-gm-spend]')?.checked;
+  let n = 0;
+  document.querySelectorAll('#sheet-body [data-gm]').forEach((cb) => {
+    if (!cb.checked) return;
+    const x = gmailFound[Number(cb.dataset.gm)];
+    t = E.upsertBooking(t, { kind: x.kind || 'stay', service: x.service || x.subject, dates: x.dates, code: x.code, amount: x.amount, status: 'Confirmed', details: x.details }, who());
+    if (withSpend && x.amount) {
+      const m = String(x.amount).match(/([A-Z]{3})\s*([\d,.]+)/);
+      if (m) {
+        const cur = ['AED', 'INR', t.currency].includes(m[1]) ? m[1] : null;
+        if (cur) t = E.addExpense(t, { amount: Number(m[2].replace(/,/g, '')), currency: cur, note: x.service || x.subject, category: x.kind === 'flight' ? 'transport' : 'stay', date: t.startDate, prepaid: true }, who());
+      }
+    }
+    n++;
+  });
+  closeSheet();
+  if (n) commitTrip(t, `Added ${n} booking${n === 1 ? '' : 's'} from Gmail`);
 }
 
 // ------------------------------------------------------------------ weather

@@ -7,17 +7,17 @@ export const KRABI_SEED_TS = 1796083200000;
 
 // Bump when the plan below changes: the server then refreshes the live copy once
 // (stops and bookings nobody has edited by hand), so phones pick up the new plan.
-export const KRABI_SEED_VERSION = 4;
+export const KRABI_SEED_VERSION = 5;
 
 export const KRABI_PLAN_TEXT = `# Krabi & Koh Phi Phi
-Fri, 11 Dec 2026 (Holiday Inn Ao Nang): KBV arrival (11:00) → Check in, nap & pool (afternoon) → Ao Nang Beach (sunset)
-Sat, 12 Dec 2026 (Holiday Inn Ao Nang): Din Daeng Doi sunrise (05:00) → Ao Thalane mangrove kayak (08:00) → Lunch & AC rest (midday) → Monkey Trail (sunset) → Ao Nang Night Market (night)
-Sun, 13 Dec 2026 (Holiday Inn Ao Nang): Scuba: pool session + 2 boat dives (morning) → Nopparat Thara (sunset)
-Mon, 14 Dec 2026 (Holiday Inn → Blue Tara): Dragon Crest hike (07:30) → Tubkaek Beach lunch & swim (midday) → Check in & massage (afternoon)
-Tue, 15 Dec 2026 (Blue Tara): Hong Island tour: Hong Lagoon, 360° Viewpoint, Lao Lading, Pakbia (morning) → Pool & rest (afternoon) → Ao Nang Beach walk (sunset)
-Wed, 16 Dec 2026 (Blue Tara · Railay day trip): Longtail to Railay (07:30) → Rock climbing, half-day course (08:30) → Phra Nang Cave Beach (midday) → Railay Viewpoint & Princess Lagoon (afternoon) → Railay West (sunset) → Longtail back to Ao Nang (night)
+Fri, 11 Dec 2026 (Holiday Inn Ao Nang): KBV arrival (11:00) → Check in, nap & pool (afternoon) → Monkey Trail (16:30) → Ao Nang Beach (sunset) → Ao Nang Night Market (night)
+Sat, 12 Dec 2026 (Holiday Inn Ao Nang): Din Daeng Doi sunrise (05:00) → Ao Thalane mangrove kayak (08:00) → Lunch & AC rest (midday) → Scuba day 1: pool session (14:00)
+Sun, 13 Dec 2026 (Holiday Inn Ao Nang): Scuba day 2: 2 boat dives (morning) → Nopparat Thara (sunset)
+Mon, 14 Dec 2026 (Holiday Inn → Blue Tara): Dragon Crest hike (07:30) → Tubkaek Beach lunch & swim (midday) → Check in & massage (afternoon) → Reeve Beach Club (evening)
+Tue, 15 Dec 2026 (Blue Tara · Railay day trip): Longtail to Railay (07:30) → Rock climbing, half-day course (08:30) → Phra Nang Cave Beach (midday) → Railay Viewpoint & Princess Lagoon (afternoon) → Railay West (sunset) → Longtail back to Ao Nang (night)
+Wed, 16 Dec 2026 (Blue Tara): Hong Island tour: Hong Lagoon, 360° Viewpoint, Lao Lading, Pakbia (morning) → Pool & rest (afternoon) → Ao Nang Beach walk (sunset)
 Thu, 17 Dec 2026 (Blue Tara → Koh Phi Phi): Ferry to Phi Phi (morning) → Long Beach shark snorkel (afternoon) → Phi Phi Viewpoints 1–3 (sunset) → Loh Dalum (night)
-Fri, 18 Dec 2026 (Phi Phi → Nomads Ao Nang · Radhika's last day): Sunrise tour: Maya Bay, Pileh Lagoon, Viking Cave, Monkey Beach, Bamboo Island (06:00) → Speedboat to Ao Nang (12:00) → 7 Islands sunset + plankton swim (afternoon) → Nomads night (night)
+Fri, 18 Dec 2026 (Phi Phi → Nomads Ao Nang · Radhika's last day): Sunrise tour: Maya Bay, Pileh Lagoon, Viking Cave, Monkey Beach, Bamboo Island (06:00) → Speedboat to Ao Nang (12:00) → 4 Islands afternoon tour: Phra Nang, Chicken, Tup, Poda (13:30) → Nomads night (night)
 Sat, 19 Dec 2026 (Nomads Ao Nang · Radhika flies · Solo): See Radhika off (morning) → Bamboo rafting + ATV (afternoon) → Nomads pool party & bar crawl (night)
 Sun, 20 Dec 2026 (Nomads Ao Nang · Solo): Klong Muang Beach (afternoon) → Nomads quiz & Muay Thai night (night)
 Mon, 21 Dec 2026 (Krabi mainland · Solo): Black Crab Pier & Khao Khanab Nam caves (morning) → Krabi Town (evening)
@@ -33,14 +33,15 @@ const DETAILS = [
   ['Din Daeng Doi', { cash: '50 THB entry', note: 'Leave Ao Nang 05:00 (~30–45 min drive) for a ~06:30 sunrise. Easy 10-min walk with steps at the end: bring a torch. Sea of mist on clear mornings.', place: 'Din Daeng Doi Viewpoint Krabi' }],
   ['Ao Thalane', { cash: '~500 THB kayak (or a guided tour)', note: '~40 min from Din Daeng Doi. 2–3 h paddle through mangrove channels and limestone cliffs. Mid to high tide is easiest: check the tide for Sat 12.', place: 'Ao Thalane Kayak Krabi' }],
   ['Lunch & AC rest', { noMap: true, veg: 'Thongyib Thongyod Brunch & Cafe (AC)' }],
-  ['Dragon Crest', { cash: '200 THB park fee', note: 'The day after the dives (18 h+ surface interval, fine for a 560 m hill). 4–5 h out and back, steep start. 3 L water each. Ask Holiday Inn for a late check-out or leave bags at the desk.', place: 'Dragon Crest Mountain trailhead Tubkaek', veg: 'Cafe 8.98 Ao Nang after' }],
+  ['Dragon Crest', { cash: '200 THB park fee', note: 'Or swap for an optional scuba day 3 (in Ideas). The day after the dives (18 h+ surface interval, fine for a 560 m hill). 4–5 h out and back, steep start. 3 L water each. Ask Holiday Inn for a late check-out or leave bags at the desk.', place: 'Dragon Crest Mountain trailhead Tubkaek', veg: 'Cafe 8.98 Ao Nang after' }],
   ['Tubkaek Beach', { veg: 'Kodam Kitchen', note: 'Right below the Dragon Crest trail.' }],
   ['Check in & massage', { noMap: true, note: 'Blue Tara check-in 14:00. Foot and back massage after the hike.' }],
   ['Pool & rest', { noMap: true }],
   ['Ao Nang Beach walk', { veg: 'The Hilltop Ao Nang' }],
-  ['7 Islands sunset', { cash: 'National park fee, cash', note: 'Pickup ~13:30–14:00, back ~20:00. Chicken, Tup and Poda islands, sunset BBQ, night swim with glowing plankton. Book the day before. Easy swap: massage + farewell dinner (in Ideas).' }],
+  ['4 Islands afternoon', { cash: '400 THB park fee, cash', note: 'Half day by longtail, ~13:30–18:30, sunset off Poda. Tup sandbar walk at low tide. Book the day before. Upgrade: 7 Islands sunset + plankton swim (in Ideas, back ~20:00).' }],
   ['See Radhika off', { noMap: true, note: 'She flies home today.' }],
-  ['Scuba', { note: 'Sawasdee Divers +66 65 539 9770. Ask to fit the pool session and both boat dives on Sun 13. If they need two days, do the pool session Fri 11 ~16:00.', place: 'Sawasdee Divers Ao Nang', veg: 'Hello Blue Monkey @Home (AC)' }],
+  ['Scuba day 1', { note: 'Sawasdee Divers +66 65 539 9770. Pool training ~2–3 h. Tell them: pool Sat 12 afternoon, boat dives Sun 13.', place: 'Sawasdee Divers Ao Nang', veg: 'Hello Blue Monkey @Home (AC)' }],
+  ['Scuba day 2', { note: 'Two boat dives (Koh Yawasam / Koh Si area), back ~15:00. Optional day 3 fun dives on Mon 14 instead of Dragon Crest.', place: 'Sawasdee Divers Ao Nang', veg: 'Hello Blue Monkey @Home (AC)' }],
   ['Nopparat Thara', { veg: 'Ao Nang Landmark Night Market' }],
   ['Monkey Trail', { note: 'Ao Nang ↔ Pai Plong. Keep bags zipped (monkeys).' }],
   ['Ao Nang Night Market', { veg: 'Veg stalls at Landmark Night Market' }],
@@ -93,7 +94,8 @@ const SCORES = [
   ['Phi Phi Viewpoints', [5, 4.6, 5, 3, 1]],
   ['Loh Dalum', [3, 4.3, 5, 1, 2]],
   ['Sunrise tour', [5, 4.7, 4, 2, 3]],
-  ['7 Islands sunset', [4, 4.6, 4, 1, 3]],
+  ['7 Islands', [4, 4.6, 4, 1, 3]],
+  ['Scuba day 3', [3, 4.8, 3, 3, 4]],
   ['Bamboo rafting', [3, 4.5, 3, 2, 3]],
   ['Nomads pool party', [2, 4.4, 3, 1, 2]],
   ['Klong Muang Beach', [2, 4.4, 1, 1, 1]],
@@ -106,7 +108,7 @@ const SCORES = [
   ['Tiger Cave Temple', [4, 4.7, 4, 5, 1]],
   ['Klong Root', [4, 4.7, 3, 2, 2]],
   ['Massage + farewell', [3, 4.5, 3, 1, 2]],
-  ['4 Islands', [3, 4.4, 5, 2, 3]],
+  ['4 Islands', [4, 4.5, 5, 1, 3]],
   ['Koh Pu', [2, 4.2, 1, 2, 2]],
   ['Bor Thor', [3, 4.5, 2, 2, 3]],
   ['Ethical elephant', [3, 4.6, 3, 1, 4]],
@@ -128,7 +130,10 @@ const SCORES = [
   ['The Last Fisherman', [3, 4.4, 3, 1, 2]],
   ['Chillout Bar', [4, 4.5, 2, 1, 1]],
   ['Slinky Beach Bar', [3, 4.2, 5, 1, 2]],
-  ['Banana Bar', [3, 4.3, 4, 1, 2]]
+  ['Banana Bar', [3, 4.3, 4, 1, 2]],
+  ['Last Bar', [3, 4.3, 3, 1, 2]],
+  ["Carlito's", [3, 4.3, 4, 1, 2]],
+  ['Reggae Bar', [3, 4.1, 4, 1, 2]]
 ];
 const SCORES_EXTRA = [
   ['Krabi Town Walking Street', [3, 4.3, 3, 1, 1]],
@@ -154,7 +159,7 @@ const ZONES = [
   ['PLANT-ERIAN', 'aonang'], ['Pure Vegetarian Govinda', 'aonang'], ['The Hilltop', 'aonang'], ['The Brightside', 'aonang'], ['Kodam Kitchen', 'aonang'],
   ['Hello Blue Monkey', 'aonang'], ['Thongyib Thongyod', 'aonang'], ['Khaothong Hill', 'north'], ['Din Daeng Doi Summit Cafe', 'north'],
   ['Kuan Nom Saow Viewpoint (06', 'north'], ['Chalita Cafe', 'town'], ['Efe Mediterranean', 'phiphi'], ['The Last Fisherman', 'aonang'],
-  ['Chillout Bar', 'railay'], ['Slinky Beach Bar', 'phiphi'], ['Banana Bar', 'phiphi']
+  ['Chillout Bar', 'railay'], ['Slinky Beach Bar', 'phiphi'], ['Banana Bar', 'phiphi'], ['Last Bar', 'railay'], ["Carlito's", 'phiphi'], ['Reggae Bar', 'phiphi']
 ];
 // Places that only make sense at one time of day.
 const PLACE_WHEN = { Din: 'sunrise', Kuan: 'afternoon', Thongyib: 'morning' };
@@ -167,24 +172,43 @@ const scoreFor = (title) => {
   return { must, reviews, touristy, effort, cost };
 };
 
+// Must-try veg dishes (Thai "jay" = no meat, fish sauce or oyster sauce). Shown one or two a day.
+const MUST_TRY = [
+  { dish: 'Massaman curry with tofu', where: 'Kodam Kitchen, Govinda\'s', tip: 'Southern Thai, mild and nutty. Ask "jay".' },
+  { dish: 'Khao Soi (vegan)', where: 'PLANT-ERIAN', tip: 'Northern coconut curry noodles with crispy noodles on top.' },
+  { dish: 'Tom Kha Hed', where: 'The Hilltop, most Thai kitchens', tip: 'Coconut-galangal mushroom soup. Say "mai sai nam pla" (no fish sauce).' },
+  { dish: 'Pak Liang Pad Kai', where: 'Kodam Kitchen', tip: 'Southern baegu leaves with egg; ask for mushroom sauce, no oyster sauce.' },
+  { dish: 'Som Tum Jay', where: 'Night markets', tip: 'Papaya salad without fish sauce or dried shrimp. Say "phet nit noi" for mild.' },
+  { dish: 'Pak Boong Fai Daeng', where: 'Hello Blue Monkey', tip: 'Flash-fried morning glory. Ask for soy instead of oyster sauce.' },
+  { dish: 'Mango sticky rice', where: 'Everywhere, best at night markets', tip: 'Khao Niao Mamuang. Season is short in Dec, so grab it when you see ripe mangoes.' },
+  { dish: 'Roti Kluay (banana roti)', where: 'Ao Nang night market carts', tip: 'Fried roti with banana and condensed milk.' },
+  { dish: 'Kanom Krok', where: 'Landmark Night Market', tip: 'Little coconut pancakes from a dimpled pan.' },
+  { dish: 'Pineapple fried rice', where: 'Beach restaurants, Railay', tip: 'Served in the pineapple. Ask "jay" and no shrimp.' },
+  { dish: 'Pad Thai Jay', where: 'The Last Fisherman, street stalls', tip: 'Ask for extra tofu and no fish sauce.' },
+  { dish: 'Fresh young coconut', where: 'Any beach', tip: 'After the hike or the dives.' }
+];
+
 const BARS = [
   { name: 'The Last Fisherman Bar', area: 'Ao Nang', dishes: 'Beach tables at sunset; veg Pad Thai Jay and Som Tum without shrimp', query: 'The Last Fisherman Bar Ao Nang' },
   { name: 'Chillout Bar Tonsai', area: 'Tonsai (Railay day)', dishes: 'Reggae bar under the cliffs, shakes and Chang after the climb', query: 'Chillout Bar Tonsai Krabi' },
   { name: 'Slinky Beach Bar', area: 'Koh Phi Phi', dishes: 'Fire shows and beach party on Loh Dalum', query: 'Slinky Beach Bar Koh Phi Phi' },
-  { name: 'Banana Bar', area: 'Koh Phi Phi', dishes: 'Rooftop bar in Tonsai village, quieter than the beach', query: 'Banana Bar Koh Phi Phi' }
+  { name: 'Banana Bar', area: 'Koh Phi Phi', dishes: 'Rooftop bar in Tonsai village, quieter than the beach', query: 'Banana Bar Koh Phi Phi' },
+  { name: 'Last Bar Railay', area: 'Railay East', dishes: 'Fire shows on the mangrove side after the last longtail crowd leaves', query: 'Last Bar Railay East' },
+  { name: "Carlito's Bar", area: 'Koh Phi Phi', dishes: 'Beach bar on Tonsai Bay, fire shows, mocktails', query: "Carlito's Bar Koh Phi Phi" },
+  { name: 'Reggae Bar', area: 'Koh Phi Phi', dishes: 'Watch (or try) amateur Muay Thai with a drink', query: 'Reggae Bar Koh Phi Phi' }
 ];
 
 const POOL = [
   ['Tiger Cave Temple (1,260 steps)', { note: 'Not doing it.', when: 'early' }],
   ['Klong Root clear-water kayak', { note: '10 min from Din Daeng Doi if you want a second kayak.' }],
-  ['Massage + farewell dinner in Ao Nang', { note: 'Easy swap for the 7 Islands boat on Fri 18.' }],
-  ['4 Islands day tour', { note: 'Railay day + 7 Islands sunset cover Phra Nang, Chicken, Tup and Poda.' }],
+  ['Massage + farewell dinner in Ao Nang', { note: 'Easy swap for the 4 Islands boat on Fri 18.' }],
+  ['7 Islands sunset + plankton swim', { when: 'sunset', note: 'The 4 Islands stops plus sunset BBQ and a night swim with glowing plankton. Half day (~14:00–20:00), not a full day.' }],
+  ['Scuba day 3: 2 fun dives (optional)', { when: 'morning', note: 'Instead of Dragon Crest on Mon 14. Ask Sawasdee Divers.' }],
   ['Koh Pu (Crab Island) village', {}],
   ['Bor Thor sea-cave kayak', {}],
   ['Ethical elephant sanctuary (no-touch)', { when: 'morning' }],
   ['Mirror Lake & Nong Thale lagoon', {}],
   ['Fossil Shell Beach', { when: 'sunset' }],
-  ['Reeve Beach Club', { when: 'evening', note: 'Cancelled from Mon 14. Fire show at night if you want it back.' }],
   ['Krabi Town Walking Street (Fri–Sun night)', { when: 'night', note: 'Weekend night market in Krabi Town: street food, live music.' }],
   ['Wat Kaew Korawaram (white temple)', { when: 'morning', note: 'Krabi Town. Covered shoulders and knees.' }],
   ['Pai Plong Beach', { when: 'afternoon', note: 'End of the Monkey Trail; quieter than Ao Nang.' }],
@@ -209,13 +233,13 @@ const BOOKINGS = [
 const g = (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
 const TODOS = [
   ['kr-td-tdac', 'Thailand Digital Arrival Card for both of you', '2026-12-08', 'https://tdac.immigration.go.th/', 'Official TDAC site (free)'],
-  ['kr-td-dive', 'Tell Sawasdee Divers: pool + 2 boat dives on Sun 13 Dec', '2026-12-07', 'https://wa.me/66655399770', 'WhatsApp +66 65 539 9770'],
+  ['kr-td-dive', 'Tell Sawasdee Divers: pool Sat 12 afternoon, 2 boat dives Sun 13 (maybe fun dives Mon 14)', '2026-12-07', 'https://wa.me/66655399770', 'WhatsApp +66 65 539 9770'],
   ['kr-td-phiphi', 'Pick the Phi Phi stay (Indigo cancel deadline Mon 14 Dec 13:59)', '2026-12-14', 'https://www.makemytrip.com/', 'MakeMyTrip › My Trips'],
   ['kr-td-railay', 'Cancel the Railay Airbnb before Wed 16 Dec 14:00', '2026-12-16', 'https://www.airbnb.ae/trips', 'Airbnb › Trips (code HMRWQ8MQFM)'],
   ['kr-td-mainland', 'Book the mainland stay for 21–24 Dec (3 nights)', '2026-12-10', 'https://www.hostelworld.com/hostels/p/316736/nomads-ao-nang-beach/', 'Extend Nomads on Hostelworld'],
   ['kr-td-hilink', 'Ask Holiday Inn to link both bookings (same room)', '2026-12-10', 'https://www.ihg.com/', 'IHG app › Stays (#28672398 + #81678293)'],
   ['kr-td-cash', 'Withdraw THB for fees (Din Daeng Doi 50, Dragon Crest 200, Hong 300, Maya 400, climbing ~1,500 each)', '2026-12-11', '', ''],
-  ['kr-td-emerald', 'Book the 7 Islands sunset + plankton tour for Fri 18 (pickup after the 12:00 speedboat)', '2026-12-17', 'https://www.getyourguide.com/s/?q=7%20islands%20sunset%20plankton%20Krabi', 'GetYourGuide (or any Ao Nang tour desk)'],
+  ['kr-td-emerald', 'Book the 4 Islands afternoon tour for Fri 18 (pickup after the 12:00 speedboat)', '2026-12-17', 'https://www.getyourguide.com/s/?q=4%20islands%20afternoon%20Krabi', 'GetYourGuide (or any Ao Nang tour desk)'],
   ['kr-td-ddd', 'Book a 05:00 driver for Din Daeng Doi + Ao Thalane on Sat 12, and check the tide', '2026-12-11', g('Ao Nang private driver half day Din Daeng Doi sunrise'), 'Hotel desk, or Grab the night before'],
   ['kr-td-climb', 'Book a half-day rock climbing course in Railay for Wed 16 morning', '2026-12-15', g('Railay rock climbing half day course beginner'), 'Basecamp Tonsai / Real Rocks / King Climbers']
 ].map(([id, text, due, link, linkLabel]) => ({ id, text, due, link, linkLabel, done: false, doneBy: null, updatedAt: KRABI_SEED_TS }));
@@ -399,6 +423,8 @@ export function createKrabi2026Trip() {
     ['kr-ex-nomads-2b', 2359.23, 'THB', 'stay', 'Nomads, 2 beds', '2026-12-18'],
     ['kr-ex-nomads-solo', 2370.2, 'THB', 'stay', 'Nomads, Karan 2 nights', '2026-12-19']
   ].map(([id, amount, currency, category, note, date]) => ({ id, amount, currency, category, note, date, paidBy: 'Karan', prepaid: true, createdAt: KRABI_SEED_TS, updatedAt: KRABI_SEED_TS, updatedBy: 'seed' }));
+
+  trip.mustTry = MUST_TRY;
 
   trip.chefCards = [
   {
