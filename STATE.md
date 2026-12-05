@@ -26,7 +26,7 @@ Last verified: 2026-12-05 (UTC)
   - All 5 tabs verified with zero console errors, zero HTTP 5xx, and zero horizontal overflow.
   - All 11 unique bookings verified (`HMRWQ8MQFM`, `IHG #28672398`, `IHG #81678293`, `RYYDIG`, `EK70L0`, `PIN 1247`, `PIN 6002`).
   - PIN unlock (`1224`), check-off + swap (`Live r2` → `Live r3`), cross-tab KV live sync (`Live r5` within 3s), Field Kit converter & Thai Chef Card fullscreen, Phone AI prompt + JSON trip import (`Kyoto Spring 2027`), and Krabi reset (`Live r6`, `0/42`) all verified live.
-- **Deployment Blocker:** `CLOUDFLARE_API_TOKEN` is not set in the environment yet. Live preview is active locally on `http://localhost:8788`; once `CLOUDFLARE_API_TOKEN` is provided, (superseded) the live URL is https://travel-os-8b3.pages.dev; see HANDOFF.md.
+- **Deployment:** Cloudflare Pages project `travel-os` (https://travel-os-8b3.pages.dev) is Git-connected to `karanved7/travel-os-v2` (5 Dec 2026): every push to `main` builds and deploys. Build settings: build command `npm run stamp` (or empty), build output directory `public`, root directory empty. KV binding comes from `wrangler.toml`. Check a deploy by comparing live `/sw.js` VERSION with the repo's `public/sw.js`.
 
 ## Phase 2 Self-Evolution Roadmap
 1. Once `CLOUDFLARE_API_TOKEN` is set, run `npm run deploy` and verify live `https://travel-os-8b3.pages.dev` sync across Karan's and Radhika's phones.
