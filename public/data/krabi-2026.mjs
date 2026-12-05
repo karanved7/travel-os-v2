@@ -7,7 +7,7 @@ export const KRABI_SEED_TS = 1796083200000;
 
 // Bump when the plan below changes: the server then refreshes the live copy once
 // (stops and bookings nobody has edited by hand), so phones pick up the new plan.
-export const KRABI_SEED_VERSION = 8;
+export const KRABI_SEED_VERSION = 9;
 
 export const KRABI_PLAN_TEXT = `# Krabi & Koh Phi Phi
 Fri, 11 Dec 2026 (Holiday Inn Ao Nang): KBV arrival (11:00) → Check in, nap & pool (afternoon) → Monkey Trail (16:30) → Ao Nang Beach (sunset) → Ao Nang Night Market (night)
@@ -207,6 +207,10 @@ const DAY_TRANSPORT = { 1: 100, 2: 1500, 3: 200, 4: 1500, 5: 700, 6: 200, 7: 180
 
 // What travellers on forums and guides say that changes what you do. src = where it comes from.
 const INTEL = [
+  ['KBV arrival', [
+    { tip: 'No Thai tourist entry fee is being charged yet (the 300/450 THB fee still needs a Royal Gazette notice; checked Nov 2026). Only the free TDAC is needed: avoid look-alike sites that charge for it.', src: 'https://clevertourists.com/resources/thailand-tourist-entry-fee-300-baht-status-guide', key: true },
+    { tip: 'On Indian passports the visa-free stay is now 30 days (since 15 Sep 2026). This trip is 14 days, so no visa needed.', src: 'https://www.business-standard.com/immigration/thailand-changes-visa-free-rules-what-the-30-day-limit-means-for-indians-126092100653_1.html' }
+  ]],
   ['Din Daeng Doi', [
     { tip: 'Book the taxi the day before: about 800–1,000 THB return with 1–2 h waiting. Bring a torch for the dark walk up.', src: 'https://thebackpackingfamily.com/the-best-place-to-see-the-sunrise-in-krabi-guide', key: true }
   ]],
@@ -225,7 +229,8 @@ const INTEL = [
     { tip: '300 THB park fee in cash, not in the tour price. Ask the operator for a vegan lunch box when booking. Early-bird tours beat the crowds at the lagoon.', src: 'https://happytovisit.com/hong-islands-one-day-tour-from-krabi/', key: true }
   ]],
   ['Sunrise tour', [
-    { tip: 'Maya Bay: about 400 THB, no swimming in the bay, roughly an hour per group. Leaving Phi Phi before 08:00 beats the mainland boats that arrive 10:00–11:30.', src: 'https://www.nomadotravel.app/en/attractions/maya-bay-krabi', key: true }
+    { tip: 'Maya Bay: about 400 THB, no swimming in the bay, roughly an hour per group. Leaving Phi Phi before 08:00 beats the mainland boats that arrive 10:00–11:30.', src: 'https://www.nomadotravel.app/en/attractions/maya-bay-krabi', key: true },
+    { tip: 'Open 07:00–18:00 in timed rounds of up to an hour, max 375 people ashore. Boats moor at Loh Samah and you walk a boardwalk in; snorkelling is at Pileh Lagoon instead.', src: 'https://www.siamtourandrealty.com/thailand-island-closures-2026-2027/' }
   ]],
   ['Emerald Pool', [
     { tip: 'About 400 THB entry. Taxi is ~2,500 THB return, so a shared tour or scooter is cheaper solo. Go early, before tour buses. No swimming in the Blue Pool.', src: 'https://thailandmagazine.com/krabi/see-do/emerald-pool/', key: true }
