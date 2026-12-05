@@ -1,0 +1,7 @@
+// Draft (tentative, unbooked) future trips. Plain data only, safe to import anywhere.
+// Each draft: { id, name, destination, flag, status:'draft', tentative:true, startDate, endDate,
+//   idealNights, bestSeason, whyTheseDates, currency, travelers, flights, budgetNote, vegNotes,
+//   visaNote, bookingTips[], sources[], planText }  planText = one "Ddd, D Mon YYYY (Base): A → B" line per day.
+import { portoAzores2027 } from './porto-azores-2027.mjs';
+
+export const draftTrips = [portoAzores2027];
