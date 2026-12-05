@@ -4,8 +4,7 @@ compatibility_date = "2024-11-01"
 
 # Cloudflare Pages reads bindings from this file (the dashboard's binding settings are locked
 # while it exists), for Git-connected builds and for `wrangler pages deploy` alike.
-# Put the TRAVEL_OS_KV namespace id below. `npm run deploy` fills it in for you.
-# Without it the app still opens, but phones do not sync.
-# [[kv_namespaces]]
-# binding = "TRAVEL_OS_KV"
-# id = "YOUR_KV_NAMESPACE_ID"
+# Without this binding the app still opens, but phones do not sync.
+[[kv_namespaces]]
+binding = "TRAVEL_OS_KV"
+id = "7c191df9a252404a856a5bee6d6e6dfb"
