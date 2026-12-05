@@ -127,7 +127,7 @@ const POOL = [
 ];
 
 export function createAntalya2027Trip() {
-  const trip = createTripFromPlan(parsePlanText(PLAN_TEXT, { refYmd: '2026-12-01' }), {"id": "antalya-2027", "name": "Antalya", "destination": "Antalya, Türkiye", "mapArea": "Antalya, Turkey", "flag": "🇹🇷", "timezone": "Europe/Istanbul", "currency": "TRY", "currencyRates": {"perAed": 10.2, "inrPer100": 244, "symbol": "₺"}, "heatBreak": true, "emergency": {"contacts": [{"label": "Emergency", "phone": "112"}], "note": "Show drivers the hotel name and address in Turkish."}, "dietaryMode": "Vegetarian"}, 'seed', SEED_TS, { idFor: (day, n) => `an-d${day}-${n}` });
+  const trip = createTripFromPlan(parsePlanText(PLAN_TEXT, { refYmd: '2026-12-01' }), {"id": "antalya-2027", "name": "Antalya", "destination": "Antalya, Türkiye", "mapArea": "Antalya, Turkey", "geo": {"lat": 36.89, "lon": 30.71}, "flag": "🇹🇷", "timezone": "Europe/Istanbul", "currency": "TRY", "currencyRates": {"perAed": 10.2, "inrPer100": 244, "symbol": "₺"}, "heatBreak": true, "emergency": {"contacts": [{"label": "Emergency", "phone": "112"}], "note": "Show drivers the hotel name and address in Turkish."}, "dietaryMode": "Vegetarian"}, 'seed', SEED_TS, { idFor: (day, n) => `an-d${day}-${n}` });
   for (const s of Object.values(trip.stops)) {
     const hit = DETAILS.find(([prefix]) => s.title.toLowerCase().startsWith(prefix.toLowerCase()));
     if (hit) Object.assign(s, hit[1]);

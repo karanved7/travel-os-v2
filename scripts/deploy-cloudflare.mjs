@@ -91,6 +91,15 @@ async function main() {
   });
   console.log(`✓ Bound ${KV_TITLE} (${kv.id}) to Pages project ${PROJECT_NAME}`);
 
+  // wrangler.toml is the source of truth for Pages bindings: write the KV id there too,
+  // or `wrangler pages deploy` (and Git-connected builds) would deploy with no KV.
+  const tomlPath = path.resolve('wrangler.toml');
+  const toml = fs.readFileSync(tomlPath, 'utf8');
+  if (!/^\[\[kv_namespaces\]\]/m.test(toml)) {
+    fs.writeFileSync(tomlPath, `${toml.trimEnd()}\n\n[[kv_namespaces]]\nbinding = "TRAVEL_OS_KV"\nid = "${kv.id}"\n`);
+    console.log('✓ Wrote the TRAVEL_OS_KV id into wrangler.toml (commit it so Git deploys keep sync)');
+  }
+
   // 3. Deploy with local wrangler binary
   const wranglerBin = path.resolve('node_modules/.bin/wrangler');
   const bin = fs.existsSync(wranglerBin) ? wranglerBin : 'npx';

@@ -327,9 +327,11 @@ function renderPlan(t) {
 
   if (!upcoming.length && past.length) html += `<div class="card card-pad"><b>Trip finished</b><div class="muted small">Welcome home. Plan the next one from More.</div></div>`;
 
+  const wx = tripWx(t);
+  const tips = E.weatherAdvice(t, wx, now);
   let prevBase = '';
   for (let d = 1; d <= n; d++) {
-    if (upcoming.includes(d)) html += renderDay(t, d, E.dayStatus(t, d, now), prevBase, now);
+    if (upcoming.includes(d)) html += renderDay(t, d, E.dayStatus(t, d, now), prevBase, now, wx, tips);
     prevBase = baseOf(t, d) || prevBase;
   }
 
@@ -359,8 +361,11 @@ function renderBrief(t, d) {
     </div>`;
 }
 
-function renderDay(t, d, status, prevBase, now) {
+function renderDay(t, d, status, prevBase, now, wx = {}, tips = []) {
   const stops = E.dayStops(t, d);
+  const w = wx[d];
+  const wxChip = w ? `<span class="wx" title="${esc(w.label)}">${w.icon} ${w.max}°${w.rain >= 20 ? ` · ${w.rain}%` : ''}</span>` : '';
+  const tipHtml = tips.filter((x) => x.day === d).map((x) => `<div class="wx-tip">${x.kind === 'rain' ? '🌧️' : x.kind === 'wind' ? '💨' : '🥵'} ${esc(x.text)}</div>`).join('');
   const meta = String(t.days?.[d]?.base || '');
   const [base, ...notes] = meta.split(' · ').map((s) => s.trim()).filter(Boolean);
   const showBase = base && (d === 1 || base !== prevBase || base.includes('→'));
@@ -374,11 +379,11 @@ function renderDay(t, d, status, prevBase, now) {
     <article class="card day ${status === 'today' ? 'is-today' : ''}" data-zone="day" data-day="${d}">
       <div class="day-head">
         <div class="grow"><span class="day-date">${esc(E.dayLabel(t, d))}</span> <span class="day-num">Day ${d}</span></div>
-        ${pill}
+        ${wxChip}${pill}
         <button class="icon-btn" data-act="add-stop" data-day="${d}" aria-label="Add a stop" title="Add a stop">${icon.plus}</button>
         ${stops.length ? `<a class="icon-btn" href="${esc(E.dayRouteUrl(t, d))}" target="_blank" rel="noopener" aria-label="Route this day in Google Maps" title="Route this day">${icon.route}</a>` : ''}
       </div>
-      ${sub}
+      ${sub}${tipHtml}
       <div class="day-body">${rows || '<div class="empty">Nothing planned yet. Tap + or drag an idea here.</div>'}</div>
       ${ui.addingDay === d ? renderAddRow(d) : ''}
     </article>`;
@@ -515,6 +520,10 @@ function renderPack(t) {
   const total = core.length + extras.length;
   const packed = core.filter((x) => x.packed).length + extras.filter((x) => x.done).length;
   html += `<div class="section-label">Packed ${packed}/${total}</div><div class="progress" style="margin:0 4px 12px"><i style="width:${total ? Math.round((packed / total) * 100) : 0}%"></i></div>`;
+  const wxPack = E.weatherPacking(tripWx(t), ws, t);
+  if (wxPack.length) {
+    html += `<div class="section-label">The forecast suggests</div><div class="card">${wxPack.map((x) => `<div class="item"><span style="width:24px;text-align:center">🌦️</span><div class="grow"><div class="item-title">${esc(x.text)}</div><div class="item-meta">${esc(x.why)}</div></div><button class="btn btn-sm" data-act="wx-pack" data-text="${esc(x.text)}">+ Add</button></div>`).join('')}</div>`;
+  }
   html += `<div class="section-label">For ${esc(t.name)}</div><div class="card">
     ${extras.map((x) => `<div class="item ${x.done ? 'is-done' : ''}">
       <button class="check" data-act="toggle-extra" data-id="${esc(x.id)}" aria-label="Packed">${icon.check}</button>
@@ -974,6 +983,7 @@ document.addEventListener('click', (ev) => {
     }
     case 'bk-delete': closeSheet(); commitTrip(E.deleteBooking(t, id), 'Deleted'); break;
     case 'pack-seg': prefs.packSeg = el.dataset.seg; savePrefs(); render(); break;
+    case 'wx-pack': commitTrip(E.addExtra(t, el.dataset.text, who()), 'Added to packing'); break;
     case 'kit-seg': prefs.kitSeg = el.dataset.seg; savePrefs(); render(); break;
     case 'spend-edit': spendSheet(id); break;
     case 'spend-cat':
@@ -1048,7 +1058,7 @@ document.addEventListener('click', (ev) => {
       if (a) fullscreen(`<div class="big">${esc(a.local || a.label)}</div><div class="mid">${esc(a.label)}</div>`);
       break;
     }
-    case 'switch-trip': prefs.tripId = id; prefs.tab = 'plan'; savePrefs(); closeSheet(); window.scrollTo(0, 0); render(); break;
+    case 'switch-trip': prefs.tripId = id; prefs.tab = 'plan'; savePrefs(); closeSheet(); window.scrollTo(0, 0); render(); loadWeather(); break;
     case 'import': importSheet(el.dataset.mode); break;
     case 'imp-preview': previewImport(); break;
     case 'imp-apply': applyImport(); break;
@@ -1354,6 +1364,46 @@ function endDrag(cancelled = false) {
   }
 }
 
+// ------------------------------------------------------------------ weather
+// Forecast is per phone (not synced): cached 3 hours, fetched straight from Open-Meteo (free, no key).
+const WX_TTL = 3 * 3600 * 1000;
+const wxKey = (id) => `travel_os_wx_v1:${id}`;
+function wxCache(id) {
+  try { return JSON.parse(localStorage.getItem(wxKey(id)) || 'null'); } catch { return null; }
+}
+function tripWx(t) {
+  const c = wxCache(t.id);
+  if (!c?.daily) return {};
+  return E.weatherByDay(t, c.daily);
+}
+const wxLoading = new Set();
+async function loadWeather(t = trip(), force = false) {
+  if (!t || wxLoading.has(t.id) || !navigator.onLine) return;
+  const c = wxCache(t.id) || {};
+  if (!force && c.fetchedAt && Date.now() - c.fetchedAt < WX_TTL && c.forStart === t.startDate) return;
+  wxLoading.add(t.id);
+  try {
+    let geo = t.geo || c.geo;
+    if (!geo && (t.mapArea || t.destination)) {
+      const q = String(t.mapArea || t.destination).split(',')[0].trim();
+      const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&name=${encodeURIComponent(q)}`);
+      const g = (await r.json())?.results?.[0];
+      if (g) geo = { lat: g.latitude, lon: g.longitude };
+    }
+    const url = E.weatherUrl(t, geo, today(t).ymd);
+    if (!url) { localStorage.setItem(wxKey(t.id), JSON.stringify({ geo, fetchedAt: Date.now(), forStart: t.startDate, daily: null })); return; }
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    localStorage.setItem(wxKey(t.id), JSON.stringify({ geo, fetchedAt: Date.now(), forStart: t.startDate, daily: data.daily || null }));
+    softRender();
+  } catch {
+    // Offline or blocked: keep whatever forecast we had.
+  } finally {
+    wxLoading.delete(t.id);
+  }
+}
+
 let lastUndo = null;
 function offerUndo(msg, undo) {
   lastUndo = undo;
@@ -1396,4 +1446,6 @@ async function loadDrafts() {
 if (!ws.trips[prefs.tripId]) prefs.tripId = Object.keys(ws.trips)[0];
 render();
 startSync();
+loadWeather();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadWeather(); });
 loadDrafts();

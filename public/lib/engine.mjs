@@ -549,6 +549,94 @@ export function spendSummary(trip, today = '') {
   return out;
 }
 
+// ---------------------------------------------------------------- weather (Open-Meteo, free, no key)
+export const WEATHER_DAILY = 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_gusts_10m_max,uv_index_max';
+
+/** Forecast URL for the trip's dates that fall inside the next 16 days; null when none do. */
+export function weatherUrl(trip, geo, todayYmd) {
+  if (!trip || !geo || !Number.isFinite(geo.lat) || !Number.isFinite(geo.lon)) return null;
+  const last = addDays(todayYmd, 15);
+  const start = trip.startDate > todayYmd ? trip.startDate : todayYmd;
+  const end = trip.endDate < last ? trip.endDate : last;
+  if (start > end) return null;
+  const tz = encodeURIComponent(trip.timezone || 'auto');
+  return `https://api.open-meteo.com/v1/forecast?latitude=${geo.lat.toFixed(3)}&longitude=${geo.lon.toFixed(3)}&daily=${WEATHER_DAILY}&timezone=${tz}&start_date=${start}&end_date=${end}`;
+}
+
+export function weatherLook(code) {
+  const c = Number(code);
+  if (c === 0) return { icon: '☀️', label: 'Clear' };
+  if (c <= 2) return { icon: '🌤️', label: 'Mostly sunny' };
+  if (c === 3) return { icon: '☁️', label: 'Cloudy' };
+  if (c === 45 || c === 48) return { icon: '🌫️', label: 'Fog' };
+  if (c >= 51 && c <= 57) return { icon: '🌦️', label: 'Drizzle' };
+  if ((c >= 61 && c <= 67) || (c >= 80 && c <= 82)) return { icon: '🌧️', label: 'Rain' };
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return { icon: '🌨️', label: 'Snow' };
+  if (c >= 95) return { icon: '⛈️', label: 'Thunderstorms' };
+  return { icon: '🌡️', label: '' };
+}
+
+/** Open-Meteo daily block → { [dayNum]: { max, min, rain, rainMm, gust, uv, icon, label } }. */
+export function weatherByDay(trip, daily) {
+  const out = {};
+  const times = daily?.time || [];
+  times.forEach((date, i) => {
+    const d = diffDays(trip.startDate, date) + 1;
+    if (d < 1 || d > tripDayCount(trip)) return;
+    const look = weatherLook(daily.weather_code?.[i]);
+    out[d] = {
+      date,
+      max: Math.round(daily.temperature_2m_max?.[i] ?? NaN),
+      min: Math.round(daily.temperature_2m_min?.[i] ?? NaN),
+      rain: Math.round(daily.precipitation_probability_max?.[i] ?? 0),
+      rainMm: Number(daily.precipitation_sum?.[i] ?? 0),
+      gust: Math.round(daily.wind_gusts_10m_max?.[i] ?? 0),
+      uv: Number(daily.uv_index_max?.[i] ?? 0),
+      ...look
+    };
+  });
+  return out;
+}
+
+const OUTDOOR = /boat|island|snorkel|dive|scuba|kayak|beach|hike|trek|view ?point|crest|peak|lagoon|longtail|speedboat|sunset|waterfall|hot spring|emerald|cruise|bay|cave|park|rock climb|zip/i;
+const BOAT = /boat|island|snorkel|dive|scuba|kayak|longtail|speedboat|ferry|cruise|sail/i;
+
+/** Plain advice for upcoming days: rain on an outdoor day (with the driest nearby day to swap to), rough sea, extreme heat. */
+export function weatherAdvice(trip, wx, todayYmd) {
+  const tips = [];
+  const days = Object.keys(wx || {}).map(Number).filter((d) => dayYmd(trip, d) >= todayYmd).sort((a, b) => a - b);
+  for (const d of days) {
+    const w = wx[d];
+    const stops = dayStops(trip, d).filter((x) => !x.done);
+    const outdoor = stops.find((x) => OUTDOOR.test(x.title));
+    const boat = stops.find((x) => BOAT.test(x.title));
+    if (w.rain >= 60 && outdoor) {
+      const alt = days.filter((x) => x !== d && wx[x].rain <= 30 && dayYmd(trip, x) > todayYmd).sort((a, b) => wx[a].rain - wx[b].rain || Math.abs(a - d) - Math.abs(b - d))[0];
+      tips.push({ day: d, kind: 'rain', stopId: outdoor.id, swapDay: alt || null,
+        text: `${w.rain}% chance of rain for ${outdoor.title}.${alt ? ` Driest nearby: ${dayLabel(trip, alt)} (${wx[alt].rain}%). Drag to swap.` : ' Keep an indoor backup.'}` });
+    }
+    if (w.gust >= 40 && boat) tips.push({ day: d, kind: 'wind', stopId: boat.id, text: `Gusts up to ${w.gust} km/h: ${boat.title} may be rough or cancelled. Check with the operator the evening before.` });
+    if (w.max >= 35 && outdoor && !trip.heatBreak) tips.push({ day: d, kind: 'heat', stopId: outdoor.id, text: `${w.max}°C: do ${outdoor.title} before 11:00.` });
+  }
+  return tips;
+}
+
+/** Packing ideas from the forecast that are not already on either list. */
+export function weatherPacking(wx, ws, trip) {
+  const all = Object.values(wx || {});
+  if (!all.length) return [];
+  const have = [...(ws?.corePackingList || []), ...(trip?.packingExtras || [])].map((x) => String(x.text).toLowerCase()).join(' | ');
+  const out = [];
+  const add = (text, why, re) => { if (!re.test(have)) out.push({ text, why }); };
+  const wet = all.filter((w) => w.rain >= 50).length;
+  if (wet) add('Poncho or light rain jacket', `${wet} day${wet === 1 ? '' : 's'} likely wet`, /poncho|rain ?(jacket|shell|coat)|umbrella/);
+  if (wet) add('Dry bag for phones', 'Rain and boats', /dry ?bag|waterproof/);
+  if (all.some((w) => w.uv >= 9)) add('Reef-safe sunscreen SPF 50', `UV up to ${Math.round(Math.max(...all.map((w) => w.uv)))}`, /sunscreen|sun ?cream|spf/);
+  if (all.some((w) => w.max >= 33)) add('Electrolyte sachets', `Up to ${Math.max(...all.map((w) => w.max))}°C`, /electrolyte|ors\b/);
+  if (all.some((w) => w.min <= 12)) add('Warm layer', `Down to ${Math.min(...all.map((w) => w.min))}°C`, /fleece|jacket|sweater|hoodie|warm layer|jumper/);
+  return out;
+}
+
 // ---------------------------------------------------------------- "tomorrow" & route
 /** What to know the evening before a day: first start, cash to carry, deadlines. */
 export function dayBrief(trip, dayNum) {
@@ -903,6 +991,7 @@ export function createTripFromPlan(parsed, meta = {}, actor = 'Karan', ts = Date
     timezone: meta.timezone || 'UTC',
     currency: meta.currency || '',
     currencyRates: meta.currencyRates || null,
+    geo: meta.geo || null,
     travelers: meta.travelers || ['Karan', 'Radhika'],
     soloFromDay: meta.soloFromDay || null,
     heatBreak: Boolean(meta.heatBreak),
@@ -1043,7 +1132,7 @@ function mergeList(curArr = [], incArr = [], dead = new Set()) {
 }
 
 const TRIP_META_KEYS = ['name', 'destination', 'mapArea', 'flag', 'startDate', 'endDate', 'timezone', 'currency',
-  'currencyRates', 'budgetAed', 'travelers', 'soloFromDay', 'heatBreak', 'dietaryMode', 'vegZones', 'chefCards', 'scubaCenters', 'emergency'];
+  'currencyRates', 'budgetAed', 'geo', 'travelers', 'soloFromDay', 'heatBreak', 'dietaryMode', 'vegZones', 'chefCards', 'scubaCenters', 'emergency'];
 
 export function mergeTrip(a, b) {
   if (!a) return structuredClone(b);

@@ -104,6 +104,7 @@ export function createKrabi2026Trip() {
     name: 'Krabi & Koh Phi Phi',
     destination: 'Krabi, Thailand',
     mapArea: 'Krabi, Thailand',
+    geo: { lat: 8.03, lon: 98.82 },
     flag: '🇹🇭',
     timezone: 'Asia/Bangkok',
     currency: 'THB',

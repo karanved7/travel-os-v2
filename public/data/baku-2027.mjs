@@ -150,7 +150,7 @@ const POOL = [
 ];
 
 export function createBaku2027Trip() {
-  const trip = createTripFromPlan(parsePlanText(PLAN_TEXT, { refYmd: '2026-12-01' }), {"id": "baku-2027", "name": "Baku & Gobustan", "destination": "Baku, Azerbaijan", "mapArea": "Baku, Azerbaijan", "flag": "🇦🇿", "timezone": "Asia/Baku", "currency": "AZN", "currencyRates": {"perAed": 0.463, "inrPer100": 4980, "symbol": "₼"}, "heatBreak": false, "emergency": {"contacts": [{"label": "Emergency", "phone": "112"}, {"label": "Police", "phone": "102"}, {"label": "Ambulance", "phone": "103"}], "note": "Show drivers the hotel name and address in Azerbaijani."}, "dietaryMode": "Vegetarian"}, 'seed', SEED_TS, { idFor: (day, n) => `bk-d${day}-${n}` });
+  const trip = createTripFromPlan(parsePlanText(PLAN_TEXT, { refYmd: '2026-12-01' }), {"id": "baku-2027", "name": "Baku & Gobustan", "destination": "Baku, Azerbaijan", "mapArea": "Baku, Azerbaijan", "geo": {"lat": 40.41, "lon": 49.87}, "flag": "🇦🇿", "timezone": "Asia/Baku", "currency": "AZN", "currencyRates": {"perAed": 0.463, "inrPer100": 4980, "symbol": "₼"}, "heatBreak": false, "emergency": {"contacts": [{"label": "Emergency", "phone": "112"}, {"label": "Police", "phone": "102"}, {"label": "Ambulance", "phone": "103"}], "note": "Show drivers the hotel name and address in Azerbaijani."}, "dietaryMode": "Vegetarian"}, 'seed', SEED_TS, { idFor: (day, n) => `bk-d${day}-${n}` });
   for (const s of Object.values(trip.stops)) {
     const hit = DETAILS.find(([prefix]) => s.title.toLowerCase().startsWith(prefix.toLowerCase()));
     if (hit) Object.assign(s, hit[1]);

@@ -402,3 +402,44 @@ test('spend: quick text, conversion to AED/INR, totals, merge and delete', () =>
   const edited = E.updateExpense(a, a.expenses[0].id, { amount: 150, category: 'transport' }, 'Karan', NOW + 20);
   assert.equal(E.mergeTrip(a, edited).expenses[0].amount, 150);
 });
+
+test('weather: forecast URL, per-day view, rain swap advice, packing ideas', () => {
+  const t = createKrabi2026Trip();
+  assert.deepEqual(t.geo, { lat: 8.03, lon: 98.82 });
+  const url = E.weatherUrl(t, t.geo, '2026-12-05');
+  assert.match(url, /start_date=2026-12-11&end_date=2026-12-20/, 'only dates inside the 16-day window');
+  assert.match(url, /timezone=Asia%2FBangkok/);
+  assert.equal(E.weatherUrl(t, t.geo, '2026-11-01'), null, 'too far out: no call');
+
+  const time = ['2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14'];
+  const daily = {
+    time,
+    weather_code: [1, 63, 2, 0],
+    temperature_2m_max: [31.4, 29.6, 32, 33.2],
+    temperature_2m_min: [25, 24, 25, 26],
+    precipitation_probability_max: [10, 80, 20, 5],
+    precipitation_sum: [0, 12, 0.4, 0],
+    wind_gusts_10m_max: [20, 30, 45, 18],
+    uv_index_max: [10, 6, 11, 11]
+  };
+  const wx = E.weatherByDay(t, daily);
+  assert.equal(wx[2].rain, 80);
+  assert.equal(wx[2].icon, '🌧️');
+  assert.equal(wx[1].max, 31);
+
+  const tips = E.weatherAdvice(t, wx, '2026-12-11');
+  const rain = tips.find((x) => x.kind === 'rain');
+  assert.equal(rain.day, 2, 'Dragon Crest day flagged');
+  assert.match(rain.text, /Dragon Crest/);
+  assert.equal(rain.swapDay, 4, 'driest later day offered');
+  assert.ok(tips.some((x) => x.kind === 'wind' && x.day === 3), 'gusty dive day flagged');
+  assert.equal(E.weatherAdvice(t, wx, '2026-12-13').filter((x) => x.day < 3).length, 0, 'past days get no advice');
+
+  assert.deepEqual(E.weatherPacking(wx, E.createWorkspace(), t), [], 'the default list already covers rain, sun and electrolytes');
+  const ws = { corePackingList: [] };
+  const pack = E.weatherPacking(wx, ws, t).map((x) => x.text);
+  assert.ok(pack.includes('Poncho or light rain jacket'));
+  assert.ok(pack.includes('Electrolyte sachets'));
+  const t2 = E.addExtra(t, 'Poncho', 'Karan');
+  assert.ok(!E.weatherPacking(wx, ws, t2).some((x) => /Poncho/.test(x.text)), 'already packed items are skipped');
+});
