@@ -443,6 +443,112 @@ export const toggleTodo = (trip, id, actor = 'Karan', ts = Date.now()) => toggle
 export const addTodo = (trip, { text, due = '' }, actor = 'Karan', ts = Date.now()) => addToList(trip, 'todos', 'td', { text, due }, actor, ts);
 export const deleteTodo = (trip, id) => deleteFromList(trip, 'todos', 'deletedTodoIds', id);
 
+// ---------------------------------------------------------------- spend
+export const SPEND_CATEGORIES = [
+  { id: 'food', label: 'Food', icon: '🍜', words: /food|lunch|dinner|breakfast|brunch|cafe|coffee|meal|snack|drink|beer|juice|restaurant|market|smoothie|ice ?cream|water/i },
+  { id: 'transport', label: 'Transport', icon: '🛺', words: /taxi|grab|bolt|tuk|songthaew|boat|ferry|longtail|speedboat|bus|train|flight|fuel|petrol|scooter|bike|transfer|uber|metro|parking/i },
+  { id: 'activity', label: 'Activities', icon: '🤿', words: /dive|scuba|snorkel|tour|ticket|entry|park fee|kayak|massage|spa|class|show|museum|temple|island|hike|guide/i },
+  { id: 'stay', label: 'Stays', icon: '🏨', words: /hotel|resort|hostel|airbnb|villa|room|night|stay|deposit/i },
+  { id: 'shopping', label: 'Shopping', icon: '🛍️', words: /shop|souvenir|gift|clothes|pharmacy|sim|sunscreen|7-?eleven|mart|laundry/i },
+  { id: 'other', label: 'Other', icon: '•', words: /$^/ }
+];
+const SPEND_CAT_IDS = new Set(SPEND_CATEGORIES.map((c) => c.id));
+
+export function guessSpendCategory(text = '') {
+  for (const c of SPEND_CATEGORIES) if (c.words.test(text)) return c.id;
+  return 'other';
+}
+
+/** "450 taxi to Ao Nang", "฿1,200 dinner", "aed 85 sim", "dinner 640" → { amount, currency?, note, category }. */
+export function parseSpendText(text = '', tripCurrency = '') {
+  let rest = String(text).trim();
+  let currency = '';
+  const curWord = /\b(aed|dhs?|inr|rs\.?|thb|azn|try)\b|[₹฿₺₼]/i;
+  const cm = rest.match(curWord);
+  if (cm) {
+    const w = cm[0].toLowerCase().replace('.', '');
+    currency = { aed: 'AED', dh: 'AED', dhs: 'AED', inr: 'INR', rs: 'INR', '₹': 'INR', thb: 'THB', '฿': 'THB', azn: 'AZN', '₼': 'AZN', try: 'TRY', '₺': 'TRY' }[w] || '';
+    rest = (rest.slice(0, cm.index) + ' ' + rest.slice(cm.index + cm[0].length)).trim();
+  }
+  // A number that stands alone ("7-Eleven" is a name, not 7). Prefer one at the end ("2 coffees 120"), then the start.
+  const nums = [...rest.matchAll(/(?<![\w.-])(\d[\d,]*(?:\.\d+)?)\s*(k)?(?![\w-])/gi)];
+  if (!nums.length) return null;
+  const am = nums.find((m) => m.index + m[0].length === rest.length) || nums.find((m) => m.index === 0) || nums[0];
+  let amount = Number(am[1].replace(/,/g, ''));
+  if (am[2]) amount *= 1000;
+  if (!(amount > 0)) return null;
+  const note = (rest.slice(0, am.index) + ' ' + rest.slice(am.index + am[0].length)).replace(/\s+/g, ' ').replace(/^[\s\-–:,]+|[\s\-–:,]+$/g, '').trim();
+  // Only the trip's own currency, AED and INR can be converted with the trip's rates.
+  if (currency && tripCurrency && currency !== tripCurrency && !['AED', 'INR'].includes(currency)) currency = tripCurrency;
+  return { amount, currency: currency || tripCurrency || 'AED', note, category: guessSpendCategory(note) };
+}
+
+/** Converts an amount to AED and INR with the trip's rates ({ perAed, inrPer100 } per local currency). */
+export function convertSpend(trip, amount, currency) {
+  const fx = trip?.currencyRates || {};
+  const perAed = Number(fx.perAed) || 1;
+  const inrPer100 = Number(fx.inrPer100) || 100;
+  const local = currency === 'AED' ? amount * perAed : currency === 'INR' ? (amount / inrPer100) * 100 : amount;
+  return { local, aed: local / perAed, inr: (local / 100) * inrPer100 };
+}
+
+export function addExpense(trip, fields, actor = 'Karan', ts = Date.now()) {
+  const amount = Number(fields?.amount);
+  if (!(amount > 0)) return trip;
+  const next = structuredClone(trip);
+  next.expenses = Array.isArray(next.expenses) ? next.expenses : [];
+  next.expenses.push(stamp({
+    id: newId('ex', ts),
+    createdAt: ts,
+    amount,
+    currency: fields.currency || trip.currency || 'AED',
+    category: SPEND_CAT_IDS.has(fields.category) ? fields.category : guessSpendCategory(fields.note),
+    note: String(fields.note || '').trim(),
+    date: fields.date || ymd(new Date(ts)),
+    paidBy: fields.paidBy || actor
+  }, actor, ts));
+  return next;
+}
+
+export function updateExpense(trip, id, patch, actor = 'Karan', ts = Date.now()) {
+  const next = structuredClone(trip);
+  const ex = (next.expenses || []).find((x) => x.id === id);
+  if (!ex) return trip;
+  for (const k of ['amount', 'currency', 'category', 'note', 'date', 'paidBy']) {
+    if (patch[k] === undefined) continue;
+    if (k === 'amount') { const v = Number(patch.amount); if (v > 0) ex.amount = v; continue; }
+    if (k === 'category' && !SPEND_CAT_IDS.has(patch.category)) continue;
+    ex[k] = typeof patch[k] === 'string' ? patch[k].trim() : patch[k];
+  }
+  stamp(ex, actor, ts);
+  return next;
+}
+
+export const deleteExpense = (trip, id) => deleteFromList(trip, 'expenses', 'deletedExpenseIds', id);
+
+/** Totals in AED and INR: overall, today, per category, per payer, per date (newest first). */
+export function spendSummary(trip, today = '') {
+  const out = { aed: 0, inr: 0, count: 0, todayAed: 0, byCategory: {}, byPayer: {}, byDate: [] };
+  const dates = new Map();
+  for (const ex of trip?.expenses || []) {
+    const v = convertSpend(trip, ex.amount, ex.currency);
+    out.aed += v.aed;
+    out.inr += v.inr;
+    out.count++;
+    if (ex.date === today) out.todayAed += v.aed;
+    out.byCategory[ex.category] = (out.byCategory[ex.category] || 0) + v.aed;
+    out.byPayer[ex.paidBy] = (out.byPayer[ex.paidBy] || 0) + v.aed;
+    if (!dates.has(ex.date)) dates.set(ex.date, { date: ex.date, aed: 0, items: [] });
+    const d = dates.get(ex.date);
+    d.aed += v.aed;
+    d.items.push(ex);
+  }
+  out.byDate = Array.from(dates.values()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  for (const d of out.byDate) d.items.sort((a, b) => (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0));
+  if (Number(trip?.budgetAed) > 0) out.budgetAed = Number(trip.budgetAed);
+  return out;
+}
+
 // ---------------------------------------------------------------- "tomorrow" & route
 /** What to know the evening before a day: first start, cash to carry, deadlines. */
 export function dayBrief(trip, dayNum) {
@@ -937,7 +1043,7 @@ function mergeList(curArr = [], incArr = [], dead = new Set()) {
 }
 
 const TRIP_META_KEYS = ['name', 'destination', 'mapArea', 'flag', 'startDate', 'endDate', 'timezone', 'currency',
-  'currencyRates', 'travelers', 'soloFromDay', 'heatBreak', 'dietaryMode', 'vegZones', 'chefCards', 'scubaCenters', 'emergency'];
+  'currencyRates', 'budgetAed', 'travelers', 'soloFromDay', 'heatBreak', 'dietaryMode', 'vegZones', 'chefCards', 'scubaCenters', 'emergency'];
 
 export function mergeTrip(a, b) {
   if (!a) return structuredClone(b);
@@ -968,7 +1074,7 @@ export function mergeTrip(a, b) {
     out.days[k] = structuredClone(lww(a.days?.[k], b.days?.[k]));
   }
 
-  for (const [list, tomb] of [['bookings', 'deletedBookingIds'], ['todos', 'deletedTodoIds'], ['packingExtras', 'deletedPackingExtraIds']]) {
+  for (const [list, tomb] of [['bookings', 'deletedBookingIds'], ['todos', 'deletedTodoIds'], ['packingExtras', 'deletedPackingExtraIds'], ['expenses', 'deletedExpenseIds']]) {
     const dead = new Set([...(a[tomb] || []), ...(b[tomb] || [])]);
     out[tomb] = Array.from(dead);
     out[list] = mergeList(a[list], b[list], dead);
@@ -1017,8 +1123,8 @@ export function workspaceDigest(ws) {
     for (const [k, v] of Object.entries(t.metaUpdatedAt || {})) parts.push(`m${tid}${k}:${v}`);
     for (const s of Object.values(t.stops || {})) parts.push(`s${s.id}:${s.updatedAt || 0}`);
     for (const [k, d] of Object.entries(t.days || {})) parts.push(`d${tid}${k}:${d?.updatedAt || 0}`);
-    for (const key of ['bookings', 'todos', 'packingExtras']) for (const x of t[key] || []) parts.push(`${key[0]}${x.id}:${x.updatedAt || 0}`);
-    parts.push(`x${(t.deletedStopIds || []).length}.${(t.deletedTodoIds || []).length}.${(t.deletedPackingExtraIds || []).length}.${(t.deletedBookingIds || []).length}`);
+    for (const key of ['bookings', 'todos', 'packingExtras', 'expenses']) for (const x of t[key] || []) parts.push(`${key[0]}${key[1]}${x.id}:${x.updatedAt || 0}`);
+    parts.push(`x${(t.deletedStopIds || []).length}.${(t.deletedTodoIds || []).length}.${(t.deletedPackingExtraIds || []).length}.${(t.deletedBookingIds || []).length}.${(t.deletedExpenseIds || []).length}`);
   }
   for (const c of ws?.corePackingList || []) parts.push(`c${c.id}:${c.updatedAt || 0}`);
   parts.push(`p${ws?.preferences?.updatedAt || 0}`);

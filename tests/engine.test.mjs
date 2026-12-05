@@ -369,3 +369,36 @@ test('setTripMeta: two phones editing different trip fields both survive', () =>
     assert.equal(m.emergency.addresses[0].label, 'Hotel');
   }
 });
+
+test('spend: quick text, conversion to AED/INR, totals, merge and delete', () => {
+  assert.deepEqual(E.parseSpendText('450 taxi to Ao Nang', 'THB'), { amount: 450, currency: 'THB', note: 'taxi to Ao Nang', category: 'transport' });
+  assert.equal(E.parseSpendText('฿1,200 dinner', 'THB').amount, 1200);
+  assert.equal(E.parseSpendText('aed 85 sim card', 'THB').currency, 'AED');
+  assert.equal(E.parseSpendText('7-Eleven 89', 'THB').amount, 89);
+  assert.equal(E.parseSpendText('2 coffees 120', 'THB').amount, 120);
+  assert.equal(E.parseSpendText('2.5k dive deposit', 'THB').amount, 2500);
+  assert.equal(E.parseSpendText('coffee', 'THB'), null);
+
+  let t = createKrabi2026Trip(); // 1 AED = 9.35 THB; 100 THB = ₹248
+  t = E.addExpense(t, { amount: 935, currency: 'THB', note: 'dinner', date: '2026-12-12' }, 'Karan', NOW + 1);
+  t = E.addExpense(t, { amount: 50, currency: 'AED', note: 'sim', category: 'shopping', date: '2026-12-11' }, 'Radhika', NOW + 2);
+  const s = E.spendSummary(t, '2026-12-12');
+  assert.equal(Math.round(s.aed), 150);
+  assert.equal(Math.round(s.todayAed), 100);
+  assert.equal(Math.round(s.inr), Math.round(935 * 2.48 + 50 * 9.35 * 2.48));
+  assert.equal(Math.round(s.byCategory.food), 100);
+  assert.equal(Math.round(s.byPayer.Radhika), 50);
+  assert.deepEqual(s.byDate.map((d) => d.date), ['2026-12-12', '2026-12-11']);
+
+  // Both phones add a spend at once: both survive. A delete sticks.
+  const base = createKrabi2026Trip();
+  const a = E.addExpense(base, { amount: 100, note: 'boat' }, 'Karan', NOW + 10);
+  const b = E.addExpense(base, { amount: 200, note: 'lunch' }, 'Radhika', NOW + 11);
+  const m = E.mergeTrip(a, b);
+  assert.equal(m.expenses.length, 2);
+  const del = E.deleteExpense(m, a.expenses[0].id);
+  assert.equal(E.mergeTrip(del, a).expenses.length, 1);
+  assert.notEqual(E.workspaceDigest({ trips: { k: a } }), E.workspaceDigest({ trips: { k: base } }));
+  const edited = E.updateExpense(a, a.expenses[0].id, { amount: 150, category: 'transport' }, 'Karan', NOW + 20);
+  assert.equal(E.mergeTrip(a, edited).expenses[0].amount, 150);
+});

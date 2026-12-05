@@ -9,7 +9,7 @@ const LS = { ws: 'travel_os_ws_v4', prefs: 'travel_os_prefs_v4', dirty: 'travel_
 const POLL_MS = 2000;
 
 // ------------------------------------------------------------------ state
-const defaultPrefs = { who: 'Karan', tripId: 'krabi-2026', tab: 'plan', theme: 'auto', packSeg: 'todo', chef: '', openPast: {}, openCats: {}, poolOpen: true };
+const defaultPrefs = { who: 'Karan', tripId: 'krabi-2026', tab: 'plan', theme: 'auto', packSeg: 'todo', kitSeg: 'spend', chef: '', openPast: {}, openCats: {}, poolOpen: true };
 let prefs = load(LS.prefs, defaultPrefs);
 prefs = { ...defaultPrefs, ...prefs };
 let ws = E.ensureWorkspace(load(LS.ws, null), seedTrips());
@@ -286,6 +286,10 @@ function render() {
   const view = $(`#view-${prefs.tab}`);
   const renderers = { plan: renderPlan, stays: renderStays, pack: renderPack, kit: renderKit, more: renderMore };
   view.innerHTML = renderers[prefs.tab](t);
+  if (ui.focusSpend) {
+    ui.focusSpend = false;
+    view.querySelector('.spend-add input')?.focus();
+  }
   if (ui.focusAdd) {
     ui.focusAdd = false;
     const inp = view.querySelector('.add-stop input');
@@ -538,7 +542,76 @@ function renderPack(t) {
 }
 
 // ---------- Kit
+// ---------- Spend
+const fmtNum = (n, dp = 0) => Number(n || 0).toLocaleString('en-GB', { maximumFractionDigits: dp, minimumFractionDigits: 0 });
+function money(amount, currency, t = trip()) {
+  const sym = currency === t.currency ? t.currencyRates?.symbol : { AED: 'AED ', INR: '₹' }[currency];
+  const dp = amount % 1 ? 2 : 0;
+  return sym ? `${sym}${fmtNum(amount, dp)}` : `${fmtNum(amount, dp)} ${currency}`;
+}
+const catOf = (id) => E.SPEND_CATEGORIES.find((c) => c.id === id) || E.SPEND_CATEGORIES.at(-1);
+
+function renderSpend(t) {
+  const td = today(t).ymd;
+  const sum = E.spendSummary(t, td);
+  const cur = t.currency || 'AED';
+  let html = `<div class="card card-pad spend-top">
+    <div class="spend-total"><span class="muted small">Spent so far</span><b>AED ${fmtNum(sum.aed)}</b><span class="muted small">₹${fmtNum(sum.inr)}${sum.todayAed ? ` · today AED ${fmtNum(sum.todayAed)}` : ''}</span></div>
+    ${sum.budgetAed ? `<div class="budget"><div class="budget-bar"><i style="width:${Math.min(100, (sum.aed / sum.budgetAed) * 100).toFixed(1)}%;${sum.aed > sum.budgetAed ? 'background:var(--danger)' : ''}"></i></div>
+      <button class="link-btn small" data-act="spend-budget">${sum.aed > sum.budgetAed ? `AED ${fmtNum(sum.aed - sum.budgetAed)} over` : `AED ${fmtNum(sum.budgetAed - sum.aed)} left`} of AED ${fmtNum(sum.budgetAed)}</button></div>`
+      : `<button class="link-btn small" data-act="spend-budget">Set a budget</button>`}
+    <form class="spend-add" data-form="add-spend" autocomplete="off">
+      <input name="text" placeholder="450 taxi · ฿1200 dinner · aed 85 sim" enterkeyhint="done" aria-label="Add a spend" />
+      <button class="btn btn-primary" type="submit">Add</button>
+    </form>
+    <div class="muted small">In ${esc(cur)} unless you type AED or ₹. Paid by ${esc(who())}.</div>
+  </div>`;
+  if (sum.count) {
+    const cats = Object.entries(sum.byCategory).sort((a, b) => b[1] - a[1]);
+    const top = cats[0]?.[1] || 1;
+    html += `<div class="section-label">Where it went</div><div class="card card-pad">${cats.map(([id, v]) => `<div class="cat-row"><span>${catOf(id).icon}</span><span class="cat-name">${esc(catOf(id).label)}</span><span class="cat-bar"><i style="width:${((v / top) * 100).toFixed(1)}%"></i></span><b>AED ${fmtNum(v)}</b></div>`).join('')}
+      ${Object.keys(sum.byPayer).length > 1 ? `<div class="muted small" style="margin-top:8px">${Object.entries(sum.byPayer).map(([n, v]) => `${esc(n)} paid AED ${fmtNum(v)}`).join(' · ')}</div>` : ''}</div>`;
+    for (const d of sum.byDate) {
+      html += `<div class="section-label">${esc(d.date === td ? 'Today' : E.formatYmd(d.date))}<span class="muted small" style="text-transform:none;letter-spacing:0">AED ${fmtNum(d.aed)}</span></div><div class="card">
+        ${d.items.map((x) => `<button class="list-btn" data-act="spend-edit" data-id="${esc(x.id)}"><span>${catOf(x.category).icon}</span><span class="grow"><div><b>${esc(x.note || catOf(x.category).label)}</b></div>${x.paidBy !== who() ? `<div class="sub">${esc(x.paidBy)} paid</div>` : ''}</span><span class="amt"><b>${esc(money(x.amount, x.currency, t))}</b>${x.currency !== 'AED' ? `<span class="sub">AED ${fmtNum(E.convertSpend(t, x.amount, x.currency).aed, 1)}</span>` : ''}</span></button>`).join('')}
+      </div>`;
+    }
+  } else {
+    html += `<div class="empty" style="margin-top:12px">Type what you paid, like “450 taxi”. It is filed by type and day, and totalled in AED and rupees.</div>`;
+  }
+  return html;
+}
+
+function spendSheet(id) {
+  const t = trip();
+  const x = (t.expenses || []).find((e) => e.id === id);
+  if (!x) return;
+  const curs = Array.from(new Set([t.currency, 'AED', 'INR'].filter(Boolean)));
+  openSheet(`
+    <h2>Edit spend</h2>
+    <div class="field-row">
+      <div class="field"><label>Amount</label><input inputmode="decimal" data-ex="amount" value="${esc(x.amount)}" /></div>
+      <div class="field" style="flex:0 0 96px"><label>Currency</label><select data-ex="currency">${curs.map((c) => `<option ${c === x.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+    </div>
+    <div class="field"><label>What</label><input data-ex="note" value="${esc(x.note)}" /></div>
+    <div class="field"><label>Type</label><div class="chips">${E.SPEND_CATEGORIES.map((c) => `<button class="chip ${c.id === x.category ? 'is-on' : ''}" data-act="spend-cat" data-cat="${c.id}">${c.icon} ${esc(c.label)}</button>`).join('')}</div></div>
+    <div class="field-row">
+      <div class="field"><label>Date</label><input type="date" data-ex="date" value="${esc(x.date)}" /></div>
+      <div class="field"><label>Paid by</label><select data-ex="paidBy">${(t.travelers || ['Karan', 'Radhika']).map((n) => `<option ${n === x.paidBy ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+    </div>
+    <div class="actions"><button class="btn btn-primary" data-act="spend-save" data-id="${esc(id)}">Save</button><button class="btn btn-danger" data-act="spend-del" data-id="${esc(id)}">Delete</button></div>
+  `, `spend:${id}`);
+  ui.spendCat = x.category;
+}
+
 function renderKit(t) {
+  const kseg = prefs.kitSeg === 'kit' ? 'kit' : 'spend';
+  const segHtml = `<div class="seg"><button class="${kseg === 'spend' ? 'is-on' : ''}" data-act="kit-seg" data-seg="spend">Spend</button><button class="${kseg === 'kit' ? 'is-on' : ''}" data-act="kit-seg" data-seg="kit">Kit</button></div>`;
+  if (kseg === 'spend') return segHtml + `<div style="margin-top:12px">${renderSpend(t)}</div>`;
+  return segHtml + renderKitBody(t);
+}
+
+function renderKitBody(t) {
   const chefs = t.chefCards || [];
   const chef = chefs.find((c) => c.id === prefs.chef) || chefs[0];
   const fx = t.currencyRates || { perAed: 1, inrPer100: 100, symbol: '' };
@@ -901,6 +974,30 @@ document.addEventListener('click', (ev) => {
     }
     case 'bk-delete': closeSheet(); commitTrip(E.deleteBooking(t, id), 'Deleted'); break;
     case 'pack-seg': prefs.packSeg = el.dataset.seg; savePrefs(); render(); break;
+    case 'kit-seg': prefs.kitSeg = el.dataset.seg; savePrefs(); render(); break;
+    case 'spend-edit': spendSheet(id); break;
+    case 'spend-cat':
+      ui.spendCat = el.dataset.cat;
+      document.querySelectorAll('#sheet-body [data-act="spend-cat"]').forEach((c) => c.classList.toggle('is-on', c === el));
+      break;
+    case 'spend-save': {
+      const v = (k) => $(`#sheet-body [data-ex="${k}"]`)?.value;
+      const amt = Number(String(v('amount')).replace(/,/g, ''));
+      if (!(amt > 0)) { toast('Enter an amount'); break; }
+      const next = E.updateExpense(t, id, { amount: amt, currency: v('currency'), note: v('note'), date: v('date'), paidBy: v('paidBy'), category: ui.spendCat }, who());
+      closeSheet();
+      commitTrip(next, 'Saved');
+      break;
+    }
+    case 'spend-del': closeSheet(); commitTrip(E.deleteExpense(t, id), 'Deleted'); break;
+    case 'spend-budget': {
+      const cur = t.budgetAed ? String(t.budgetAed) : '';
+      const ans = prompt('Trip budget in AED (leave empty to remove)', cur);
+      if (ans === null) break;
+      const n = Number(String(ans).replace(/[^\d.]/g, ''));
+      commitTrip(E.setTripMeta(t, { budgetAed: n > 0 ? n : 0 }, who()), n > 0 ? 'Budget saved' : 'Budget removed');
+      break;
+    }
     case 'toggle-todo': commitTrip(E.toggleTodo(t, id, who())); break;
     case 'del-todo': commitTrip(E.deleteTodo(t, id)); break;
     case 'toggle-extra': commitTrip(E.toggleExtra(t, id, who())); break;
@@ -1069,6 +1166,11 @@ document.addEventListener('submit', (ev) => {
     ui.addingDay = form.dataset.day === 'pool' ? 'pool' : day;
     ui.focusAdd = true;
     render();
+  } else if (kind === 'add-spend') {
+    const ps = E.parseSpendText(data.text || '', t.currency || 'AED');
+    if (!ps) { toast('Start with the amount, like “450 taxi”'); return; }
+    commitTrip(E.addExpense(t, { ...ps, date: today(t).ymd, paidBy: who() }, who()), `Added ${money(ps.amount, ps.currency, t)} · ${catOf(ps.category).label}`);
+    ui.focusSpend = true;
   } else if (kind === 'add-todo') {
     commitTrip(E.addTodo(t, { text: data.text, due: data.due }, who()));
   } else if (kind === 'add-extra') {

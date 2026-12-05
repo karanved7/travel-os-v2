@@ -8,7 +8,7 @@
 
 ## Data model (schema v4)
 - Workspace: `{ schemaVersion: 4, revision, trips, deletedTripIds, corePackingList, deletedCorePackingIds, preferences }`.
-- Trip: `stops` map where each stop carries its own place `{ day: n | null (Ideas pool), order }`, plus `days[n].base`, `bookings`, `todos`, `packingExtras`, `vegZones`, `chefCards`, `emergency`, `currencyRates`.
+- Trip: `stops` map where each stop carries its own place `{ day: n | null (Ideas pool), order }`, plus `days[n].base`, `bookings`, `todos`, `packingExtras`, `expenses` (spend tracker, Kit tab > Spend), `vegZones`, `chefCards`, `emergency`, `currencyRates`.
 - Merge = per-item last-write-wins on `updatedAt` with tombstone lists (`deletedStopIds`, etc.), so two phones never duplicate or lose a stop.
 - Seed stop ids must be deterministic (`idFor` in `createTripFromPlan`) and seed timestamps must be in the past, or phone and server seeds diverge.
 

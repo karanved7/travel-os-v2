@@ -305,3 +305,19 @@ textarea.code-area { font: 13px/1.45 ui-monospace, 'SF Mono', Menlo, monospace; 
 .toast { display: flex; align-items: center; gap: 12px; }
 .toast[hidden] { display: none; }
 .toast-undo { background: none; border: 0; color: var(--accent); font: inherit; font-weight: 700; padding: 2px 4px; cursor: pointer; }
+
+/* Spend */
+.spend-top { display: grid; gap: 10px; }
+.spend-total { display: grid; gap: 2px; }
+.spend-total b { font-size: 30px; letter-spacing: -0.02em; line-height: 1.1; }
+.budget { display: grid; gap: 6px; }
+.budget-bar { height: 8px; border-radius: 99px; background: var(--line-2); overflow: hidden; }
+.budget-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-weight: 600; text-align: left; cursor: pointer; justify-self: start; }
+.spend-add { display: flex; gap: 8px; }
+.spend-add input { flex: 1; min-width: 0; font-size: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--ink); }
+.cat-row { display: grid; grid-template-columns: 24px 92px 1fr auto; align-items: center; gap: 8px; padding: 5px 0; font-size: 14px; }
+.cat-bar { height: 6px; background: var(--line-2); border-radius: 99px; overflow: hidden; }
+.cat-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; opacity: 0.8; }
+.amt { display: grid; justify-items: end; text-align: right; white-space: nowrap; }
+.amt .sub { font-size: 12px; }
