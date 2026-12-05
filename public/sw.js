@@ -1,29 +1,38 @@
-// Offline-first shell. Network answers within 2.5 s win (so fixes deploy instantly);
-// otherwise the cached copy is served at once and refreshed in the background.
-const CACHE_NAME = 'travel-os-shell-v5';
+// Offline-first shell, versioned. Every file of one release is cached together, so a weak
+// signal can never mix new and old modules. A deploy changes VERSION (scripts/stamp-sw.mjs),
+// the browser installs the new set in the background, and the page reloads once onto it.
+const VERSION = "0d5bbefb8919";
 const APP_SHELL = [
-  '/',
-  '/index.html',
-  '/styles.css',
-  '/app.mjs',
-  '/lib/engine.mjs',
-  '/data/krabi-2026.mjs',
-  '/data/baku-2027.mjs',
-  '/data/antalya-2027.mjs',
-  '/manifest.webmanifest',
-  '/icons/icon-192.svg',
-  '/icons/icon-512.svg'
+  "/",
+  "/app.mjs",
+  "/data/antalya-2027.mjs",
+  "/data/baku-2027.mjs",
+  "/data/drafts/bucket-list.mjs",
+  "/data/drafts/croatia-2027.mjs",
+  "/data/drafts/index.mjs",
+  "/data/drafts/philippines-2028.mjs",
+  "/data/drafts/porto-azores-2027.mjs",
+  "/data/krabi-2026.mjs",
+  "/icons/icon-192.svg",
+  "/icons/icon-512.svg",
+  "/lib/engine.mjs",
+  "/manifest.webmanifest",
+  "/styles.css"
 ];
-const NETWORK_TIMEOUT_MS = 2500;
+const CACHE_NAME = `travel-os-${VERSION}`;
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(APP_SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then((c) => c.addAll(APP_SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('travel-os') && k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -33,25 +42,18 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
-
-  const cacheKey = request.mode === 'navigate' ? '/index.html' : request;
-  const network = fetch(request).then((res) => {
-    if (res && res.status === 200) {
-      const copy = res.clone();
-      caches.open(CACHE_NAME).then((c) => c.put(cacheKey, copy));
-    }
-    return res;
-  });
+  const key = request.mode === 'navigate' ? '/' : url.pathname;
 
   event.respondWith((async () => {
-    const cached = await caches.match(cacheKey, { ignoreSearch: true });
-    if (!cached) return network.catch(() => caches.match('/index.html'));
-    const timeout = new Promise((resolve) => setTimeout(() => resolve(cached), NETWORK_TIMEOUT_MS));
+    const cache = await caches.open(CACHE_NAME);
+    const hit = await cache.match(key, { ignoreSearch: true });
+    if (hit) return hit;
     try {
-      return await Promise.race([network.catch(() => cached), timeout]);
+      const res = await fetch(request);
+      if (res.ok && res.type === 'basic') cache.put(key, res.clone());
+      return res;
     } catch {
-      return cached;
+      return (await cache.match('/')) || Response.error();
     }
   })());
-  event.waitUntil(network.catch(() => {}));
 });

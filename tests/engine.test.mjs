@@ -293,7 +293,7 @@ test('API: first GET seeds v4, POST merges, events report changes, no PIN anywhe
   ws.trips['krabi-2026'] = E.toggleStopDone(ws.trips['krabi-2026'], id, 'Radhika', Date.now());
   const p = await (await syncPost({ request: new Request('http://x/api/sync', { method: 'POST', body: JSON.stringify({ workspace: ws }) }), env })).json();
   assert.equal(p.ok, true);
-  assert.equal(p.revision, g.revision + 1);
+  assert.ok(p.revision > g.revision, 'revision moves forward');
   assert.equal(p.workspace.trips['krabi-2026'].stops[id].done, true);
 
   const same = await (await eventsGet({ request: new Request(`http://x/api/events?sinceRev=${p.revision}`), env })).json();
@@ -301,6 +301,12 @@ test('API: first GET seeds v4, POST merges, events report changes, no PIN anywhe
   const stale = await (await eventsGet({ request: new Request(`http://x/api/events?sinceRev=${p.revision + 5}`), env })).json();
   assert.equal(stale.changed, true, 'a phone ahead of the server (stale edge read) still resyncs');
   assert.equal(stale.workspace.trips['krabi-2026'].stops[id].done, true);
+
+  const byDigest = await (await eventsGet({ request: new Request(`http://x/api/events?digest=${E.workspaceDigest(p.workspace)}`), env })).json();
+  assert.equal(byDigest.changed, false, 'same content: no download');
+  const behind = await (await eventsGet({ request: new Request(`http://x/api/events?digest=${E.workspaceDigest(g.workspace)}x`), env })).json();
+  assert.equal(behind.changed, true, 'different content: the workspace comes back, even at the same revision');
+  assert.equal(behind.workspace.trips['krabi-2026'].stops[id].done, true);
 
   const bad = await syncPost({ request: new Request('http://x/api/sync', { method: 'POST', body: JSON.stringify({ nope: 1 }) }), env });
   assert.equal(bad.status, 400);
@@ -342,4 +348,24 @@ test('PIN lock, .ics export, reviews and must-hit rate are gone from the app', (
     assert.doesNotMatch(app + html, word, `still mentions ${word}`);
   }
   assert.ok(!fs.existsSync(new URL('../functions/api/connectors.js', import.meta.url)));
+});
+
+test('service worker is stamped with the current shell (run npm run stamp after editing public/)', async () => {
+  const { buildSw } = await import('../scripts/stamp-sw.mjs');
+  const onDisk = fs.readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.equal(onDisk, buildSw(), 'public/sw.js is out of date: run `npm run stamp`');
+  assert.match(onDisk, /"\/data\/drafts\/index\.mjs"/);
+  assert.doesNotMatch(onDisk, /"\/index\.html"/, 'precache "/" (Pages redirects /index.html)');
+});
+
+test('setTripMeta: two phones editing different trip fields both survive', () => {
+  const base = createKrabi2026Trip();
+  const a = E.setTripMeta(base, { currencyRates: { ...(base.currencyRates || {}), THB: 9.9 } }, 'Karan', NOW + 10);
+  const b = E.setTripMeta(base, { emergency: { ...(base.emergency || {}), addresses: [{ id: 'x', label: 'Hotel', local: 'ที่อยู่' }] } }, 'Radhika', NOW + 20);
+  const m1 = E.mergeTrip(a, b);
+  const m2 = E.mergeTrip(b, a);
+  for (const m of [m1, m2]) {
+    assert.equal(m.currencyRates.THB, 9.9);
+    assert.equal(m.emergency.addresses[0].label, 'Hotel');
+  }
 });

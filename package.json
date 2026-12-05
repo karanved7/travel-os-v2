@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "node scripts/dev-server.mjs",
     "dev:wrangler": "wrangler pages dev public --kv TRAVEL_OS_KV --port 8788",
-    "deploy": "node scripts/deploy-cloudflare.mjs",
+    "stamp": "node scripts/stamp-sw.mjs",
+    "deploy": "node scripts/stamp-sw.mjs && node scripts/deploy-cloudflare.mjs",
     "test": "node --test tests/*.test.mjs"
   },
   "devDependencies": {

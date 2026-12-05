@@ -40,7 +40,8 @@ export async function onRequestPost({ request, env }) {
     if (!body?.workspace?.trips) return json({ ok: false, error: 'Send { workspace }.' }, 400);
     const current = await loadOrSeedWorkspace(env);
     const next = mergeWorkspace(current, ensureWorkspace(body.workspace, []));
-    next.revision = (current.revision || 1) + 1;
+    // Time-based so two saves racing on KV never hand out the same number.
+    next.revision = Math.max((current.revision || 1) + 1, Date.now());
     if (env?.TRAVEL_OS_KV) await env.TRAVEL_OS_KV.put(KV_KEY, JSON.stringify(next));
     return json({ ok: true, revision: next.revision, workspace: next });
   } catch (err) {

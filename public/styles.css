@@ -302,3 +302,6 @@ textarea.code-area { font: 13px/1.45 ui-monospace, 'SF Mono', Menlo, monospace; 
 @media (min-width: 700px) {
   .view { padding: 4px 0 0; }
 }
+.toast { display: flex; align-items: center; gap: 12px; }
+.toast[hidden] { display: none; }
+.toast-undo { background: none; border: 0; color: var(--accent); font: inherit; font-weight: 700; padding: 2px 4px; cursor: pointer; }

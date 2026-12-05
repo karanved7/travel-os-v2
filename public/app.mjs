@@ -47,6 +47,22 @@ function savePrefs() {
   try { localStorage.setItem(LS.prefs, JSON.stringify(prefs)); } catch {}
 }
 
+function freshTripId(id) {
+  const taken = (x) => ws.trips[x] || (ws.deletedTripIds || []).includes(x);
+  if (!taken(id)) return id;
+  let n = 2;
+  while (taken(`${id}-${n}`)) n++;
+  return `${id}-${n}`;
+}
+const FLAG_TZ = {
+  '🇹🇭': 'Asia/Bangkok', '🇦🇿': 'Asia/Baku', '🇹🇷': 'Europe/Istanbul', '🇵🇹': 'Europe/Lisbon', '🇭🇷': 'Europe/Zagreb', '🇴🇲': 'Asia/Muscat',
+  '🇵🇭': 'Asia/Manila', '🇰🇿': 'Asia/Almaty', '🇳🇴': 'Europe/Oslo', '🇨🇿': 'Europe/Prague', '🇯🇵': 'Asia/Tokyo', '🇱🇰': 'Asia/Colombo',
+  '🇮🇩': 'Asia/Makassar', '🇬🇧': 'Europe/London', '🇮🇹': 'Europe/Rome', '🇳🇵': 'Asia/Kathmandu', '🇲🇻': 'Indian/Maldives', '🇳🇿': 'Pacific/Auckland',
+  '🇻🇳': 'Asia/Ho_Chi_Minh', '🇹🇿': 'Africa/Dar_es_Salaam', '🇨🇦': 'America/Toronto', '🇧🇧': 'America/Barbados', '🇪🇹': 'Africa/Addis_Ababa',
+  '🇪🇨': 'America/Guayaquil', '🇦🇪': 'Asia/Dubai', '🇮🇳': 'Asia/Kolkata', '🇫🇷': 'Europe/Paris', '🇪🇸': 'Europe/Madrid', '🇬🇷': 'Europe/Athens'
+};
+const tzForFlag = (flag) => FLAG_TZ[flag] || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
 function trip() {
   return ws.trips[prefs.tripId] || Object.values(ws.trips)[0];
 }
@@ -84,6 +100,9 @@ async function copy(text, label = 'Copied') {
     ta.remove();
   }
   toast(label);
+}
+function safeUrl(u) {
+  return /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '';
 }
 function fmtDeadline(iso) {
   if (!iso) return '';
@@ -188,7 +207,7 @@ async function push() {
 async function pull(full = false) {
   if (ui.inFlight) return;
   try {
-    const url = full || !rev ? '/api/sync' : `/api/events?sinceRev=${rev}`;
+    const url = full || !rev ? '/api/sync' : `/api/events?digest=${encodeURIComponent(E.workspaceDigest(ws))}`;
     const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
@@ -236,7 +255,7 @@ function renderSync() {
 
 // ------------------------------------------------------------------ render
 function canRenderNow() {
-  if (ui.drag) return false;
+  if (ui.drag || pending) return false;
   const a = document.activeElement;
   if (a && a.closest && a.closest('#main') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
   return true;
@@ -267,7 +286,8 @@ function render() {
   const view = $(`#view-${prefs.tab}`);
   const renderers = { plan: renderPlan, stays: renderStays, pack: renderPack, kit: renderKit, more: renderMore };
   view.innerHTML = renderers[prefs.tab](t);
-  if (ui.addingDay != null) {
+  if (ui.focusAdd) {
+    ui.focusAdd = false;
     const inp = view.querySelector('.add-stop input');
     if (inp) inp.focus();
   }
@@ -447,7 +467,7 @@ function renderBooking(b) {
   } else if (isOpen) {
     actions = `<button class="btn btn-sm btn-primary" data-act="edit-booking" data-id="${esc(b.id)}" data-booked="1">Mark booked</button>`;
   }
-  if (b.linkUrl) actions += `<a class="btn btn-sm btn-ghost" href="${esc(b.linkUrl)}" target="_blank" rel="noopener">${isOpen && !b.code ? 'Search' : 'Open'} ↗</a>`;
+  if (safeUrl(b.linkUrl)) actions += `<a class="btn btn-sm btn-ghost" href="${esc(safeUrl(b.linkUrl))}" target="_blank" rel="noopener">${isOpen && !b.code ? 'Search' : 'Open'} ↗</a>`;
   return `
     <div class="booking">
       <div class="booking-top" data-act="edit-booking" data-id="${esc(b.id)}" role="button" title="Edit">
@@ -566,6 +586,15 @@ function renderKit(t) {
   return html;
 }
 
+function draftRows() {
+  const row = (d) => `<button class="list-btn" data-act="draft" data-id="${esc(d.id)}"><span style="font-size:22px">${esc(d.flag || '🧭')}</span>
+    <span class="grow"><div><b>${esc(d.name)}</b></div><div class="sub">${esc([d.startDate ? E.formatYmd(d.startDate, { weekday: false, year: true }) : '', d.idealNights ? `${d.idealNights} nights` : ''].filter(Boolean).join(' · '))}</div></span><span class="go">›</span></button>`;
+  const main = ui.drafts.filter((d) => d.tier !== 'bucket-list');
+  const bucket = ui.drafts.filter((d) => d.tier === 'bucket-list');
+  return `${main.map(row).join('')}
+    ${bucket.length ? `<details class="zone"><summary><span>Bucket list</span><span class="muted small">${bucket.length} ▾</span></summary>${bucket.map(row).join('')}</details>` : ''}`;
+}
+
 // ---------- More
 function renderMore(t) {
   const trips = Object.values(ws.trips).sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
@@ -575,14 +604,7 @@ function renderMore(t) {
     ${trips.map((x) => `<button class="list-btn" data-act="switch-trip" data-id="${esc(x.id)}"><span style="font-size:22px">${esc(x.flag || '🌍')}</span>
       <span class="grow"><div><b>${esc(x.name)}</b></div><div class="sub">${esc(tripDates(x))}</div></span>${x.id === t.id ? '<span class="pill pill-accent">Open</span>' : '<span class="go">›</span>'}</button>`).join('')}
   </div>`;
-  if (ui.drafts.length) {
-    const row = (d) => `<button class="list-btn" data-act="draft" data-id="${esc(d.id)}"><span style="font-size:22px">${esc(d.flag || '🧭')}</span>
-      <span class="grow"><div><b>${esc(d.name)}</b></div><div class="sub">${esc([d.startDate ? E.formatYmd(d.startDate, { weekday: false, year: true }) : '', d.idealNights ? `${d.idealNights} nights` : ''].filter(Boolean).join(' · '))}</div></span><span class="go">›</span></button>`;
-    const main = ui.drafts.filter((d) => d.tier !== 'bucket-list');
-    const bucket = ui.drafts.filter((d) => d.tier === 'bucket-list');
-    html += `<div class="section-label">Trip ideas</div><div class="card">${main.map(row).join('')}
-      ${bucket.length ? `<details class="zone"><summary><span>Bucket list</span><span class="muted small">${bucket.length} ▾</span></summary>${bucket.map(row).join('')}</details>` : ''}</div>`;
-  }
+  if (ui.drafts.length) html += `<div class="section-label">Trip ideas</div><div class="card">${draftRows()}</div>`;
   html += `<div class="section-label">Plan</div><div class="card">
     <button class="list-btn" data-act="import" data-mode="update"><span>📝</span><span class="grow"><div><b>Update this trip from text</b></div><div class="sub">Paste a plan like “Fri, 11 Dec (Hotel): A (09:00) → B → C”</div></span><span class="go">›</span></button>
     <button class="list-btn" data-act="ai-plan"><span>✨</span><span class="grow"><div><b>Plan a trip with AI</b></div><div class="sub">Builds a research prompt from your preferences</div></span><span class="go">›</span></button>
@@ -608,7 +630,22 @@ function openSheet(html, kind = '') {
   $('#sheet-body').innerHTML = html;
   $('#sheet-root').hidden = false;
 }
+let sheetSaveTimer = null;
+function flushStopSheet() {
+  clearTimeout(sheetSaveTimer);
+  if (!ui.sheet?.startsWith('stop:')) return;
+  const id = ui.sheet.slice(5);
+  const cur = trip().stops?.[id];
+  if (!cur) return;
+  const patch = {};
+  document.querySelectorAll('#sheet-body [data-sf]').forEach((f) => {
+    const v = f.value.trim();
+    if ((cur[f.dataset.sf] || '') !== v) patch[f.dataset.sf] = f.value;
+  });
+  if (Object.keys(patch).length) commitTrip(E.updateStop(trip(), id, patch, who()));
+}
 function closeSheet() {
+  flushStopSheet();
   ui.sheet = null;
   $('#sheet-root').hidden = true;
   $('#sheet-body').innerHTML = '';
@@ -616,6 +653,7 @@ function closeSheet() {
 }
 
 function stopSheet(id) {
+  flushStopSheet();
   const t = trip();
   const s = t.stops?.[id];
   if (!s) return;
@@ -716,8 +754,9 @@ function applyImport() {
     const name = $('[data-imp="name"]').value.trim() || parsed.name || 'New trip';
     const destination = $('[data-imp="destination"]').value.trim() || name;
     try {
-      let tr = E.createTripFromPlan(parsed, { name, destination, mapArea: destination, flag: $('[data-imp="flag"]').value.trim() || '🌍' }, who());
-      if (ws.trips[tr.id]) tr = { ...tr, id: `${tr.id}-${Date.now().toString(36).slice(-4)}` };
+      const flag = $('[data-imp="flag"]').value.trim() || '🌍';
+      let tr = E.createTripFromPlan(parsed, { name, destination, mapArea: destination, flag, timezone: tzForFlag(flag) }, who());
+      tr = { ...tr, id: freshTripId(tr.id) };
       const next = structuredClone(ws);
       next.trips[tr.id] = tr;
       prefs.tripId = tr.id;
@@ -828,10 +867,11 @@ document.addEventListener('click', (ev) => {
       break;
     }
     case 'del-stop': commitTrip(E.deleteStop(t, id), 'Deleted'); closeSheet(); break;
-    case 'add-stop': ui.addingDay = el.dataset.day === 'pool' ? 'pool' : Number(el.dataset.day); render(); break;
+    case 'add-stop': ui.addingDay = el.dataset.day === 'pool' ? 'pool' : Number(el.dataset.day); ui.focusAdd = true; render(); break;
     case 'toggle-pool': prefs.poolOpen = !prefs.poolOpen; savePrefs(); render(); break;
     case 'toggle-past': { const k = `${t.id}:${el.dataset.day}`; prefs.openPast[k] = !prefs.openPast[k]; savePrefs(); render(); break; }
     case 'copy': copy(el.dataset.text, 'Copied'); break;
+    case 'undo': applyUndo(); break;
     case 'bk-status': {
       const b = t.bookings.find((x) => x.id === id);
       commitTrip(E.upsertBooking(t, { id, status: el.dataset.status, nextStep: '' }, who()), el.dataset.status === 'Cancelled' ? `Marked cancelled: ${b.service}` : `Kept: ${b.service}`);
@@ -889,25 +929,21 @@ document.addEventListener('click', (ev) => {
       const label = $('[data-addr="label"]').value.trim();
       const local = $('[data-addr="local"]').value.trim();
       if (!label && !local) { toast('Add a name or address'); break; }
-      const next = structuredClone(t);
-      next.emergency = next.emergency || { contacts: [] };
-      next.emergency.addresses = next.emergency.addresses || [];
+      const em = structuredClone(t.emergency || { contacts: [] });
+      em.addresses = em.addresses || [];
       const aid = id || `addr-${Date.now().toString(36)}`;
-      const idx = next.emergency.addresses.findIndex((a) => a.id === aid);
+      const idx = em.addresses.findIndex((a) => a.id === aid);
       const rec = { id: aid, label, local };
-      if (idx >= 0) next.emergency.addresses[idx] = rec; else next.emergency.addresses.push(rec);
-      next.updatedAt = Date.now();
-      next.updatedBy = who();
+      if (idx >= 0) em.addresses[idx] = rec; else em.addresses.push(rec);
       closeSheet();
-      commitTrip(next, 'Saved');
+      commitTrip(E.setTripMeta(t, { emergency: em }, who()), 'Saved');
       break;
     }
     case 'addr-del': {
-      const next = structuredClone(t);
-      next.emergency.addresses = (next.emergency.addresses || []).filter((a) => a.id !== id);
-      next.updatedAt = Date.now();
+      const em = structuredClone(t.emergency || {});
+      em.addresses = (em.addresses || []).filter((a) => a.id !== id);
       closeSheet();
-      commitTrip(next, 'Deleted');
+      commitTrip(E.setTripMeta(t, { emergency: em }, who()), 'Deleted');
       break;
     }
     case 'driver-full': {
@@ -956,8 +992,9 @@ document.addEventListener('click', (ev) => {
       const d = ui.drafts.find((x) => x.id === id);
       try {
         const tr = E.createTripFromPlan(E.parsePlanText(d.planText, { refYmd: today().ymd }), {
-          id: ws.trips[d.id] ? `${d.id}-${Date.now().toString(36).slice(-4)}` : d.id,
-          name: d.name, destination: d.destination, mapArea: d.destination, flag: d.flag, currency: d.currency, travelers: d.travelers
+          id: freshTripId(d.id),
+          name: d.name, destination: d.destination, mapArea: d.destination, flag: d.flag, currency: d.currency, travelers: d.travelers,
+          timezone: d.timezone || tzForFlag(d.flag), heatBreak: /°C/.test(d.bestSeason || '') && /3\d°C|hot/i.test(d.bestSeason || '')
         }, who());
         tr.todos = (d.bookingTips || []).map((x, i) => ({ id: `${tr.id}-tip-${i}`, text: x, due: '', done: false, doneBy: null, updatedAt: Date.now() }));
         const next = structuredClone(ws);
@@ -982,8 +1019,7 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('change', (ev) => {
   const el = ev.target;
   if (el.dataset.sf && ui.sheet?.startsWith('stop:')) {
-    const id = ui.sheet.slice(5);
-    commitTrip(E.updateStop(trip(), id, { [el.dataset.sf]: el.value }, who()));
+    flushStopSheet();
     return;
   }
   if (el.dataset.actChange === 'stop-day') {
@@ -997,16 +1033,17 @@ document.addEventListener('change', (ev) => {
     const t = trip();
     const v = Number(el.value);
     if (!(v > 0)) return;
-    const next = structuredClone(t);
-    next.currencyRates = { ...(next.currencyRates || {}), [el.dataset.rate]: v };
-    next.updatedAt = Date.now();
-    next.updatedBy = who();
-    commitTrip(next, 'Rate saved');
+    commitTrip(E.setTripMeta(t, { currencyRates: { ...(t.currencyRates || {}), [el.dataset.rate]: v } }, who()), 'Rate saved');
   }
 });
 
 document.addEventListener('input', (ev) => {
   const el = ev.target;
+  if (el.dataset.sf) {
+    clearTimeout(sheetSaveTimer);
+    sheetSaveTimer = setTimeout(flushStopSheet, 600);
+    return;
+  }
   if (!el.dataset.fx) return;
   const fx = trip().currencyRates || { perAed: 1, inrPer100: 100 };
   const v = Number(el.value) || 0;
@@ -1030,6 +1067,7 @@ document.addEventListener('submit', (ev) => {
     const day = form.dataset.day === 'pool' ? null : Number(form.dataset.day);
     commitTrip(E.addStop(t, { day, title: ps.title, time: ps.time, when: ps.when, note: ps.note }, who()));
     ui.addingDay = form.dataset.day === 'pool' ? 'pool' : day;
+    ui.focusAdd = true;
     render();
   } else if (kind === 'add-todo') {
     commitTrip(E.addTodo(t, { text: data.text, due: data.due }, who()));
@@ -1067,7 +1105,8 @@ document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () 
 $('#trip-pill').addEventListener('click', () => {
   const trips = Object.values(ws.trips).sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
   openSheet(`<h2>Trips</h2><div class="card" style="box-shadow:none;border:1px solid var(--line)">${trips.map((x) => `<button class="list-btn" data-act="switch-trip" data-id="${esc(x.id)}"><span style="font-size:22px">${esc(x.flag || '🌍')}</span><span class="grow"><div><b>${esc(x.name)}</b></div><div class="sub">${esc(tripDates(x))}</div></span>${x.id === trip().id ? '<span class="pill pill-accent">Open</span>' : ''}</button>`).join('')}</div>
-    <button class="btn btn-block" data-act="import" data-mode="new">+ New trip from a plan</button>`, 'trips');
+    <button class="btn btn-block" data-act="import" data-mode="new">+ New trip from a plan</button>
+    ${ui.drafts.length ? `<div class="section-label">Trip ideas</div><div class="card" style="box-shadow:none;border:1px solid var(--line)">${draftRows()}</div>` : ''}`, 'trips');
 });
 $('#who-pill').addEventListener('click', () => {
   const list = trip().travelers || ['Karan', 'Radhika'];
@@ -1090,9 +1129,12 @@ document.addEventListener('pointerdown', (ev) => {
   if (!row || ev.target.closest('.check')) return;
   const onHandle = Boolean(ev.target.closest('[data-handle]'));
   pending = { row, id: row.dataset.stop, x: ev.clientX, y: ev.clientY, pointerId: ev.pointerId, onHandle, type: ev.pointerType };
-  if (onHandle) {
+  if (onHandle && ev.pointerType === 'mouse') {
     ev.preventDefault();
     startDrag(ev);
+  } else if (onHandle) {
+    ev.preventDefault();
+    pending.timer = setTimeout(() => { if (pending) startDrag({ clientX: pending.x, clientY: pending.y }); }, 150);
   } else if (ev.pointerType !== 'mouse') {
     pending.timer = setTimeout(() => { if (pending) startDrag({ clientX: pending.x, clientY: pending.y }); }, LONG_PRESS_MS);
   }
@@ -1107,6 +1149,7 @@ document.addEventListener('pointermove', (ev) => {
   if (!pending) return;
   const dist = Math.hypot(ev.clientX - pending.x, ev.clientY - pending.y);
   if (pending.type === 'mouse' && dist > 6) startDrag(ev);
+  else if (pending.onHandle && dist > 4) startDrag({ clientX: pending.x, clientY: pending.y });
   else if (pending.type !== 'mouse' && dist > 10) cancelPending();
 }, { passive: false });
 
@@ -1147,6 +1190,7 @@ function startDrag(ev) {
 
 function moveDrag(x, y) {
   const d = ui.drag;
+  d.x = x;
   d.y = y;
   d.ghost.style.top = `${y - d.offY}px`;
   const under = document.elementFromPoint(x, y);
@@ -1170,8 +1214,10 @@ function autoScroll() {
   const y = ui.drag.y;
   const h = window.innerHeight;
   const edge = 90;
+  const before = window.scrollY;
   if (y < edge + 40) window.scrollBy(0, -Math.ceil((edge + 40 - y) / 6));
   else if (y > h - edge - 64) window.scrollBy(0, Math.ceil((y - (h - edge - 64)) / 6));
+  if (window.scrollY !== before && ui.drag.x != null) moveDrag(ui.drag.x, ui.drag.y);
   requestAnimationFrame(autoScroll);
 }
 
@@ -1187,16 +1233,51 @@ function endDrag(cancelled = false) {
   const t = trip();
   const src = t.stops?.[d.id];
   if (cancelled || !d.target || !src) { if (ui.needsRender) render(); return; }
+  const remember = (ids) => ({ tripId: t.id, places: ids.map((x) => ({ id: x, day: t.stops[x].day, order: t.stops[x].order })) });
   if (d.target.type === 'stop') {
     const other = t.stops[d.target.id];
-    commitTrip(E.swapStops(t, d.id, d.target.id, who()), `Swapped with ${other.title.slice(0, 28)}`);
-  } else if (d.target.type === 'pool') {
-    commitTrip(E.moveStop(t, d.id, null, who()), 'Moved to Ideas');
+    const undo = remember([d.id, d.target.id]);
+    commitTrip(E.swapStops(t, d.id, d.target.id, who()));
+    offerUndo(`Swapped with ${other.title.slice(0, 26)}`, undo);
+  } else if (d.target.type === 'pool' && src.day != null) {
+    const undo = remember([d.id]);
+    commitTrip(E.moveStop(t, d.id, null, who()));
+    offerUndo('Moved to Ideas', undo);
   } else if (d.target.type === 'day' && d.target.day !== src.day) {
-    commitTrip(E.moveStop(t, d.id, d.target.day, who()), `Moved to ${E.dayLabel(t, d.target.day)}`);
+    const undo = remember([d.id]);
+    commitTrip(E.moveStop(t, d.id, d.target.day, who()));
+    offerUndo(`Moved to ${E.dayLabel(t, d.target.day)}`, undo);
   } else if (ui.needsRender) {
     render();
   }
+}
+
+let lastUndo = null;
+function offerUndo(msg, undo) {
+  lastUndo = undo;
+  const el = $('#toast');
+  el.innerHTML = `${esc(msg)} <button class="toast-undo" data-act="undo">Undo</button>`;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; lastUndo = null; }, 5000);
+}
+function applyUndo() {
+  if (!lastUndo) return;
+  const t = ws.trips[lastUndo.tripId];
+  if (!t) return;
+  const next = structuredClone(t);
+  const ts = Date.now();
+  for (const p of lastUndo.places) {
+    const s = next.stops[p.id];
+    if (!s) continue;
+    s.day = p.day;
+    s.order = p.order;
+    s.updatedAt = ts;
+    s.updatedBy = who();
+  }
+  lastUndo = null;
+  $('#toast').hidden = true;
+  commitTrip(next);
 }
 
 // ------------------------------------------------------------------ boot

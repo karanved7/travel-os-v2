@@ -72,8 +72,25 @@
 
   <script type="module" src="/app.mjs"></script>
   <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+    // Local dev skips the offline cache so edits show at once.
+    const isLocal = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    if ('serviceWorker' in navigator && !isLocal) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloaded = false;
+      const reloadSoon = () => {
+        if (reloaded) return;
+        const busy = document.activeElement?.matches?.('input, textarea, select') || !document.getElementById('sheet-root')?.hidden;
+        if (busy && document.visibilityState === 'visible') {
+          document.addEventListener('visibilitychange', reloadSoon, { once: true });
+          return;
+        }
+        reloaded = true;
+        location.reload();
+      };
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) reloadSoon(); });
+      window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').then((r) => {
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') r.update().catch(() => {}); });
+      }).catch(() => {}));
     }
   </script>
 </body>

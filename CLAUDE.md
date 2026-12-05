@@ -23,5 +23,5 @@
 ## Commands
 - Local dev: `npm run dev` (http://localhost:8788; add `?today=2026-12-12` to preview a trip day)
 - Test: `npm test`
-- Build: none (native ES modules)
+- Build: none (native ES modules). After editing anything in `public/`, run `npm run stamp` (versions the offline cache; a test fails if you forget).
 - Deploy: `npm run deploy` (needs `CLOUDFLARE_API_TOKEN`), or `npx wrangler pages deploy public --project-name travel-os --branch main`

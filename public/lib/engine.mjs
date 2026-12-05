@@ -285,10 +285,33 @@ export function updateDayInfo(trip, dayNum, patch = {}, actor = 'Karan', ts = Da
   return next;
 }
 
+function touchMeta(trip, key, ts) {
+  trip.metaUpdatedAt = { ...(trip.metaUpdatedAt || {}), [key]: ts };
+}
+
+/** Sets trip-level fields (rates, emergency, name…) with a per-field timestamp so phones merge them independently. */
+export function setTripMeta(trip, patch = {}, actor = 'Karan', ts = Date.now()) {
+  const next = structuredClone(trip);
+  for (const [k, v] of Object.entries(patch)) {
+    next[k] = structuredClone(v);
+    touchMeta(next, k, ts);
+  }
+  next.updatedAt = Math.max(next.updatedAt || 0, ts);
+  next.updatedBy = actor;
+  return next;
+}
+
 function normTime(t) {
-  const m = String(t || '').trim().match(/^(\d{1,2})[:.](\d{2})$/);
-  if (!m) return '';
-  const h = Number(m[1]);
+  const m = String(t || '').trim().match(/^(\d{1,2})(?:[:.](\d{2}))?\s*([ap]\.?m\.?)?$/i);
+  if (!m || (m[2] == null && !m[3])) return '';
+  let h = Number(m[1]);
+  if (m[3]) {
+    const pm = /^p/i.test(m[3]);
+    if (h > 12) return '';
+    if (pm && h < 12) h += 12;
+    if (!pm && h === 12) h = 0;
+  }
+  m[2] = m[2] ?? '00';
   const mi = Number(m[2]);
   if (h > 23 || mi > 59) return '';
   return `${pad2(h)}:${pad2(mi)}`;
@@ -459,7 +482,7 @@ export function dayRouteUrl(trip, dayNum) {
 }
 
 // ---------------------------------------------------------------- plan text importer
-const ARROWS = ['→', '->', '⟶', '➔', '➜', '=>', ' > ', ' — ', ' – '];
+const ARROWS = ['→', '->', '⟶', '➔', '➜', '=>', ' > ', ' — '];
 
 function splitOutsideParens(str) {
   const out = [];
@@ -505,7 +528,7 @@ export function parseStopText(seg) {
   let time = '';
   let when = '';
   const notes = [];
-  const lead = s.match(/^(\d{1,2}[:.]\d{2})\s*(?:[-–]\s*\d{1,2}[:.]\d{2})?\s+(.+)$/);
+  const lead = s.match(/^(\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m\.?)?|\d{1,2}\s*[ap]\.?m\.?)\s*(?:[-–]\s*\d{1,2}[:.]\d{2})?\s+(.+)$/i);
   if (lead) {
     time = normTime(lead[1]);
     s = lead[2];
@@ -513,15 +536,16 @@ export function parseStopText(seg) {
   for (let guard = 0; guard < 4; guard++) {
     const g = takeTrailingGroup(s);
     if (!g || !g.rest) break;
-    const tm = g.inner.match(/\b(\d{1,2})[:.](\d{2})\b/);
-    const w = whenFromText(g.inner);
+    const tm = g.inner.match(/\b(\d{1,2}(?:[:.]\d{2})?\s*[ap]\.?m\.?)(?![a-z])|\b(\d{1,2}[:.]\d{2})\b/i);
+    const w = whenFromText(g.inner.replace(/\b\d{1,2}([:.]\d{2})?\s*[ap]\.?m\.?(?![a-z])/gi, ' '));
     const residual = g.inner
+      .replace(/\b\d{1,2}([:.]\d{2})?\s*[ap]\.?m\.?(?![a-z])/gi, ' ')
       .replace(/\b\d{1,2}[:.]\d{2}\b/g, ' ')
       .replace(TIMEISH_WORDS, ' ')
       .replace(/[\/,&+\-–~]/g, ' ')
       .trim();
     if (tm || w) {
-      if (tm && !time) time = normTime(`${tm[1]}:${tm[2]}`);
+      if (tm && !time) time = normTime(tm[1] || tm[2]);
       if (w && !when) when = w;
       if (residual) notes.unshift(g.inner);
       s = g.rest;
@@ -534,7 +558,7 @@ export function parseStopText(seg) {
     }
     break;
   }
-  if (!when) when = whenFromText(s);
+  if (!when && !time) when = whenFromText(s);
   if (!when && time) {
     const h = Number(time.slice(0, 2));
     when = h < 7 ? 'early' : h < 12 ? 'morning' : h < 15 ? 'midday' : h < 18 ? 'afternoon' : h < 20 ? 'evening' : 'night';
@@ -555,8 +579,8 @@ function readBalanced(str) {
   return { inner: str.slice(1).trim(), rest: '' };
 }
 
-const DAY_LINE = /^\s*(?:[-*•]\s*)?(?:(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\.?,?\s+)?(?:(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})\.?|([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?)(?:,?\s+(\d{4}))?\s*(.*)$/i;
-const DAYNUM_LINE = /^\s*(?:[-*•]\s*)?day\s*(\d{1,2})\b\s*(.*)$/i;
+const DAY_LINE = /^\s*(?:(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\.?,?\s+)?(?:(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})\.?|([a-z]{3,9})\.?\s+(\d{1,2})(?!\d)(?:st|nd|rd|th)?)(?:,?\s+(\d{4}))?(?![\d])\s*(.*)$/i;
+const DAYNUM_LINE = /^\s*day\s*(\d{1,2})\b\s*(.*)$/i;
 
 /**
  * Parses a plan written like:
@@ -596,8 +620,13 @@ export function parsePlanText(text, { refYmd = new Date().toISOString().slice(0,
           y += 1;
         }
       }
-      dayDate = ymd(y, mon, d);
-      rest = m[6];
+      const cand = ymd(y, mon, d);
+      const valid = d >= 1 && d <= 31 && addDays(cand, 0) === cand;
+      const plausible = !lastYmd || (diffDays(lastYmd, cand) >= -1 && diffDays(lastYmd, cand) <= 62);
+      if (valid && plausible) {
+        dayDate = cand;
+        rest = m[6];
+      }
     } else {
       const dn = line.match(DAYNUM_LINE);
       if (dn) {
@@ -665,17 +694,30 @@ export function applyPlanToTrip(trip, parsed, actor = 'Karan', ts = Date.now(), 
       const shift = next.startDate ? diffDays(dates[0], next.startDate) : 0;
       if (shift > 0) {
         for (const s of Object.values(next.stops)) {
-          if (s.day != null) s.day += shift;
+          if (s.day != null) {
+            s.day += shift;
+            stamp(s, actor, ts);
+          }
         }
         const days = {};
-        for (const [k, v] of Object.entries(next.days)) days[Number(k) + shift] = v;
+        for (const [k, v] of Object.entries(next.days)) days[Number(k) + shift] = stamp({ ...v }, actor, ts);
         next.days = days;
       }
       next.startDate = dates[0];
+      touchMeta(next, 'startDate', ts);
     }
-    if (!next.endDate || dates[dates.length - 1] > next.endDate) next.endDate = dates[dates.length - 1];
+    if (!next.endDate || dates[dates.length - 1] > next.endDate) {
+      next.endDate = dates[dates.length - 1];
+      touchMeta(next, 'endDate', ts);
+    }
   }
 
+  const planned = new Set();
+  for (const pd of parsed.days) {
+    const dn = resolveDayNum(next, pd);
+    for (const ps of pd.stops) planned.add(`${dn}|${titleKey(ps.title)}`);
+  }
+  const used = new Set();
   for (const pd of parsed.days) {
     const dayNum = resolveDayNum(next, pd);
     if (!dayNum || dayNum < 1) continue;
@@ -685,11 +727,12 @@ export function applyPlanToTrip(trip, parsed, actor = 'Karan', ts = Date.now(), 
     }
     const existing = dayStops(next, dayNum);
     const pool = poolStops(next);
-    const used = new Set();
     pd.stops.forEach((ps, idx) => {
       const key = titleKey(ps.title);
       const match = existing.find((s) => !used.has(s.id) && titleKey(s.title) === key)
-        || pool.find((s) => !used.has(s.id) && titleKey(s.title) === key);
+        || pool.find((s) => !used.has(s.id) && titleKey(s.title) === key)
+        || liveStops(next).find((s) => !used.has(s.id) && s.day != null && s.day !== dayNum
+          && titleKey(s.title) === key && !planned.has(`${s.day}|${key}`));
       if (match) {
         used.add(match.id);
         const s = next.stops[match.id];
@@ -719,7 +762,7 @@ export function applyPlanToTrip(trip, parsed, actor = 'Karan', ts = Date.now(), 
     });
     let poolOrder = maxOrder(next, null);
     for (const s of existing) {
-      if (!used.has(s.id)) {
+      if (!used.has(s.id) && next.stops[s.id].day === dayNum) {
         const t = next.stops[s.id];
         t.day = null;
         t.order = ++poolOrder;
@@ -901,7 +944,14 @@ export function mergeTrip(a, b) {
   if (!b) return structuredClone(a);
   const newer = (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a;
   const out = structuredClone(a);
-  for (const k of TRIP_META_KEYS) if (newer[k] !== undefined) out[k] = structuredClone(newer[k]);
+  out.metaUpdatedAt = {};
+  for (const k of TRIP_META_KEYS) {
+    const ta = a.metaUpdatedAt?.[k] ?? 0;
+    const tb = b.metaUpdatedAt?.[k] ?? 0;
+    const pick = tb > ta ? b : ta > tb ? a : newer;
+    if (pick[k] !== undefined) out[k] = structuredClone(pick[k]);
+    if (Math.max(ta, tb)) out.metaUpdatedAt[k] = Math.max(ta, tb);
+  }
   out.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   out.updatedBy = newer.updatedBy || out.updatedBy;
 
@@ -964,6 +1014,7 @@ export function workspaceDigest(ws) {
   const parts = [];
   for (const [tid, t] of Object.entries(ws?.trips || {}).sort(([x], [y]) => x.localeCompare(y))) {
     parts.push(`${tid}:${t.updatedAt || 0}`);
+    for (const [k, v] of Object.entries(t.metaUpdatedAt || {})) parts.push(`m${tid}${k}:${v}`);
     for (const s of Object.values(t.stops || {})) parts.push(`s${s.id}:${s.updatedAt || 0}`);
     for (const [k, d] of Object.entries(t.days || {})) parts.push(`d${tid}${k}:${d?.updatedAt || 0}`);
     for (const key of ['bookings', 'todos', 'packingExtras']) for (const x of t[key] || []) parts.push(`${key[0]}${x.id}:${x.updatedAt || 0}`);
