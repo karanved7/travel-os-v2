@@ -3,5 +3,6 @@
 //   idealNights, bestSeason, whyTheseDates, currency, travelers, flights, budgetNote, vegNotes,
 //   visaNote, bookingTips[], sources[], planText }  planText = one "Ddd, D Mon YYYY (Base): A → B" line per day.
 import { portoAzores2027 } from './porto-azores-2027.mjs';
+import { croatia2027 } from './croatia-2027.mjs';
 
-export const draftTrips = [portoAzores2027];
+export const draftTrips = [portoAzores2027, croatia2027];
