@@ -606,3 +606,16 @@ test('round 4: heads-up risks, food per day, learning what you like', () => {
   const crowd = { must: 4, reviews: 4, touristy: 5, effort: 2, cost: 2 };
   assert.ok(E.personalFit(crowd, taste) < E.fitScore(crowd), 'touristy picks score lower for her');
 });
+
+test('seed upgrade brings new must-try dishes to a live trip that lacks them', () => {
+  const fresh = createKrabi2026Trip();
+  const { mustTry, ...stored } = structuredClone(fresh);
+  stored.seedVersion = fresh.seedVersion - 1;
+  const ws = { schemaVersion: 4, revision: 1, trips: { [fresh.id]: stored }, deletedTripIds: [] };
+  const { ws: up, changed } = E.upgradeSeedTrips(ws, [fresh], NOW);
+  assert.ok(changed);
+  assert.equal(up.trips[fresh.id].mustTry.length, fresh.mustTry.length);
+  // and it survives a merge with an old phone copy that never had it
+  const merged = E.mergeTrip(stored, up.trips[fresh.id]);
+  assert.equal(merged.mustTry.length, fresh.mustTry.length);
+});

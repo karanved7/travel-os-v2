@@ -1459,8 +1459,15 @@ export function refreshSeedTrip(stored, fresh, ts = Date.now()) {
     out[tomb] = Array.from(dead);
   }
 
+  out.metaUpdatedAt = { ...(out.metaUpdatedAt || {}) };
+  // Reference lists that only the seed writes (must-try dishes), and any trip field the stored copy
+  // never had, follow the seed.
+  for (const k of TRIP_META_KEYS) {
+    if (fresh[k] === undefined || k === 'seedVersion') continue;
+    if (k === 'mustTry' || out[k] === undefined) { out[k] = structuredClone(fresh[k]); out.metaUpdatedAt[k] = ts; }
+  }
   out.seedVersion = fresh.seedVersion || 0;
-  out.metaUpdatedAt = { ...(out.metaUpdatedAt || {}), seedVersion: ts };
+  out.metaUpdatedAt.seedVersion = ts;
   out.updatedAt = Math.max(ts, out.updatedAt || 0);
   return out;
 }
@@ -1514,7 +1521,7 @@ function mergeList(curArr = [], incArr = [], dead = new Set()) {
 }
 
 const TRIP_META_KEYS = ['name', 'destination', 'mapArea', 'flag', 'startDate', 'endDate', 'timezone', 'currency',
-  'currencyRates', 'budgetAed', 'geo', 'seedVersion', 'tentative', 'draft', 'travelers', 'soloFromDay', 'heatBreak', 'dietaryMode', 'vegZones', 'chefCards', 'scubaCenters', 'emergency'];
+  'currencyRates', 'budgetAed', 'geo', 'seedVersion', 'tentative', 'draft', 'travelers', 'soloFromDay', 'heatBreak', 'dietaryMode', 'vegZones', 'chefCards', 'scubaCenters', 'emergency', 'mustTry'];
 
 export function mergeTrip(a, b) {
   if (!a) return structuredClone(b);

@@ -7,7 +7,7 @@ export const KRABI_SEED_TS = 1796083200000;
 
 // Bump when the plan below changes: the server then refreshes the live copy once
 // (stops and bookings nobody has edited by hand), so phones pick up the new plan.
-export const KRABI_SEED_VERSION = 5;
+export const KRABI_SEED_VERSION = 6;
 
 export const KRABI_PLAN_TEXT = `# Krabi & Koh Phi Phi
 Fri, 11 Dec 2026 (Holiday Inn Ao Nang): KBV arrival (11:00) → Check in, nap & pool (afternoon) → Monkey Trail (16:30) → Ao Nang Beach (sunset) → Ao Nang Night Market (night)
