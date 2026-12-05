@@ -26,9 +26,9 @@ Last verified: 2026-12-05 (UTC)
   - All 5 tabs verified with zero console errors, zero HTTP 5xx, and zero horizontal overflow.
   - All 11 unique bookings verified (`HMRWQ8MQFM`, `IHG #28672398`, `IHG #81678293`, `RYYDIG`, `EK70L0`, `PIN 1247`, `PIN 6002`).
   - PIN unlock (`1224`), check-off + swap (`Live r2` → `Live r3`), cross-tab KV live sync (`Live r5` within 3s), Field Kit converter & Thai Chef Card fullscreen, Phone AI prompt + JSON trip import (`Kyoto Spring 2027`), and Krabi reset (`Live r6`, `0/42`) all verified live.
-- **Deployment Blocker:** `CLOUDFLARE_API_TOKEN` is not set in the environment yet. Live preview is active locally on `http://localhost:8788`; once `CLOUDFLARE_API_TOKEN` is provided, run `npm run deploy` in `/home/antigravity/travel-os` to publish the permanent `https://travel-os.pages.dev` URL.
+- **Deployment Blocker:** `CLOUDFLARE_API_TOKEN` is not set in the environment yet. Live preview is active locally on `http://localhost:8788`; once `CLOUDFLARE_API_TOKEN` is provided, (superseded) the live URL is https://travel-os-8b3.pages.dev; see HANDOFF.md.
 
 ## Phase 2 Self-Evolution Roadmap
-1. Once `CLOUDFLARE_API_TOKEN` is set, run `npm run deploy` and verify live `https://travel-os.pages.dev` sync across Karan's and Radhika's phones.
+1. Once `CLOUDFLARE_API_TOKEN` is set, run `npm run deploy` and verify live `https://travel-os-8b3.pages.dev` sync across Karan's and Radhika's phones.
 2. When Karan confirms the 2 remaining stays (`bk-phi-phi` Dec 21–22 and `bk-mainland-end` Dec 22–24), inspect Gmail via `gmail` CLI (read-only) or log them directly in the `✈️ Bookings` tab.
 3. Expand `computeTravelDna()` post-trip with automated day-load scoring (`fatigueScore` per day from consecutive outdoor high-effort slots) and multi-destination template presets (`Japan`, `Bali`, `Vietnam`).
