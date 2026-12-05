@@ -19,5 +19,5 @@
 ## [ ] Ordered Backlog Before & Including Live Cloudflare Deployment
 1. [x] Finish the 3 remaining edits in `public/app.mjs` and run `node --check` on all `.js`/`.mjs` files. Also fixed `updateCurrencyFrom` → `updateCurrencyInputs` and normalized seeded `packingExtras` (`packed` + `done`).
 2. [x] Update `tests/engine.test.mjs` (Krabi booking count `11` -> `13` + v2 unit/API tests) and run `npm test` (16/16 pass).
-3. [ ] Restart `npm run dev` and verify mobile UI (`390x844`) across all 6 tabs.
+3. [x] Restart `npm run dev` and verify mobile UI (`390x844`) across all 6 tabs (no console errors; ✨ buttons, Pack/Stays badges, .ics button, AZN converter, extras strike-through and AI modal all checked).
 4. [ ] Set `CLOUDFLARE_API_TOKEN` (and optional `CLOUDFLARE_ACCOUNT_ID`) and run `npm run deploy` (or `npx wrangler pages deploy public --project-name travel-os --branch main`).
