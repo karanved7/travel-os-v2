@@ -127,7 +127,7 @@ const POOL = [
 ];
 
 export function createAntalya2027Trip() {
-  const trip = createTripFromPlan(parsePlanText(PLAN_TEXT, { refYmd: '2026-12-01' }), {"id": "antalya-2027", "name": "Antalya", "destination": "Antalya, Türkiye", "mapArea": "Antalya, Turkey", "geo": {"lat": 36.89, "lon": 30.71}, "flag": "🇹🇷", "timezone": "Europe/Istanbul", "currency": "TRY", "currencyRates": {"perAed": 10.2, "inrPer100": 244, "symbol": "₺"}, "heatBreak": true, "emergency": {"contacts": [{"label": "Emergency", "phone": "112"}], "note": "Show drivers the hotel name and address in Turkish."}, "dietaryMode": "Vegetarian"}, 'seed', SEED_TS, { idFor: (day, n) => `an-d${day}-${n}` });
+  const trip = createTripFromPlan(parsePlanText(PLAN_TEXT, { refYmd: '2026-12-01' }), {"id": "antalya-2027", "name": "Antalya", "destination": "Antalya, Türkiye", "mapArea": "Antalya, Turkey", "geo": {"lat": 36.89, "lon": 30.71}, "flag": "🇹🇷", "timezone": "Europe/Istanbul", "currency": "TRY", "currencyRates": {"perAed": 10.2, "inrPer100": 244, "symbol": "₺"}, "heatBreak": true, "emergency": {"contacts": [{"label": "Emergency", "phone": "112"}], "note": "Show drivers the hotel name and address in Turkish."}, "dietaryMode": "Vegetarian", "seedVersion": 2}, 'seed', SEED_TS, { idFor: (day, n) => `an-d${day}-${n}` });
   for (const s of Object.values(trip.stops)) {
     const hit = DETAILS.find(([prefix]) => s.title.toLowerCase().startsWith(prefix.toLowerCase()));
     if (hit) Object.assign(s, hit[1]);
@@ -175,36 +175,49 @@ export function createAntalya2027Trip() {
     "nextStep": "Book UAE ↔ AYT flights"
   }
 ].map(stampIt);
+  // Ranked most important first: what · where · by when.
   trip.todos = [
-  {
-    "id": "ant-td-1",
-    "text": "Use valid US Visa (Calendar event 4 Feb 2027) for instant online Turkey e-Visa if needed",
-    "due": "",
-    "done": false,
-    "doneBy": null
-  },
-  {
-    "id": "ant-td-2",
-    "text": "Book UAE ↔ Antalya (AYT) return flights for 15–18 May 2027",
-    "due": "",
-    "done": false,
-    "doneBy": null
-  },
-  {
-    "id": "ant-td-3",
-    "text": "Pre-check Olympos Teleferik cable car wind status & schedule morning before Day 2",
-    "due": "",
-    "done": false,
-    "doneBy": null
-  },
-  {
-    "id": "ant-td-4",
-    "text": "Confirm late check-out / baggage hold at Holiday Inn Lara on May 18 if evening flight",
-    "due": "",
-    "done": false,
-    "doneBy": null
-  }
-].map(stampIt);
+    {
+      "id": "ant-td-2",
+      "text": "Book UAE ↔ Antalya (AYT) return flights, 15–18 May · flydubai / Pegasus / SunExpress · by 15 Feb 2027",
+      "due": "2027-02-15",
+      "link": "https://www.skyscanner.ae/transport/flights/dxb/ayt/270515/270518/",
+      "linkLabel": "Compare on Skyscanner, book direct with the airline",
+      "done": false,
+      "doneBy": null,
+      "updatedBy": "seed"
+    },
+    {
+      "id": "ant-td-1",
+      "text": "Turkey e-Visa for both (with the valid US visa) · evisa.gov.tr only · by 1 May 2027",
+      "due": "2027-05-01",
+      "link": "https://www.evisa.gov.tr/en/",
+      "linkLabel": "Official e-Visa site (avoid look-alike agents)",
+      "done": false,
+      "doneBy": null,
+      "updatedBy": "seed"
+    },
+    {
+      "id": "ant-td-4",
+      "text": "Ask Holiday Inn Lara for late check-out / bag hold on 18 May · IHG app › Stays › chat · by 11 May 2027",
+      "due": "2027-05-11",
+      "link": "https://www.ihg.com/",
+      "linkLabel": "IHG app › Stays",
+      "done": false,
+      "doneBy": null,
+      "updatedBy": "seed"
+    },
+    {
+      "id": "ant-td-3",
+      "text": "Check Olympos Teleferik wind status before Day 2 · olymposteleferik.com · morning of 16 May",
+      "due": "2027-05-16",
+      "link": "https://www.olymposteleferik.com/en",
+      "linkLabel": "Olympos Teleferik (closes in high wind)",
+      "done": false,
+      "doneBy": null,
+      "updatedBy": "seed"
+    }
+  ].map(stampIt);
   trip.packingExtras = [
   {
     "id": "ant-pk-1",

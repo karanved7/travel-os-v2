@@ -7,7 +7,7 @@ export const KRABI_SEED_TS = 1796083200000;
 
 // Bump when the plan below changes: the server then refreshes the live copy once
 // (stops and bookings nobody has edited by hand), so phones pick up the new plan.
-export const KRABI_SEED_VERSION = 7;
+export const KRABI_SEED_VERSION = 8;
 
 export const KRABI_PLAN_TEXT = `# Krabi & Koh Phi Phi
 Fri, 11 Dec 2026 (Holiday Inn Ao Nang): KBV arrival (11:00) → Check in, nap & pool (afternoon) → Monkey Trail (16:30) → Ao Nang Beach (sunset) → Ao Nang Night Market (night)
@@ -280,7 +280,7 @@ const BOOKINGS = [
 const g = (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
 const TODOS = [
   ['kr-td-tdac', 'Thailand Digital Arrival Card for both of you', '2026-12-08', 'https://tdac.immigration.go.th/', 'Official TDAC site (free)'],
-  ['kr-td-dive', 'Tell Sawasdee Divers: pool Sat 12 afternoon, 2 boat dives Sun 13 (maybe fun dives Mon 14)', '2026-12-07', 'https://wa.me/66655399770', 'WhatsApp +66 65 539 9770'],
+  ['kr-td-dive', 'Tell Sawasdee Divers: pool Sat 12 afternoon, 2 boat dives Sun 13 (optional fun dives Mon 14, only if you skip Dragon Crest)', '2026-12-07', 'https://wa.me/66655399770', 'WhatsApp +66 65 539 9770'],
   ['kr-td-phiphi', 'Pick the Phi Phi stay (Indigo cancel deadline Mon 14 Dec 13:59)', '2026-12-14', 'https://www.makemytrip.com/', 'MakeMyTrip › My Trips'],
   ['kr-td-railay', 'Cancel the Railay Airbnb before Wed 16 Dec 14:00', '2026-12-16', 'https://www.airbnb.ae/trips', 'Airbnb › Trips (code HMRWQ8MQFM)'],
   ['kr-td-mainland', 'Book the mainland stay for 21–24 Dec (3 nights)', '2026-12-10', 'https://www.hostelworld.com/hostels/p/316736/nomads-ao-nang-beach/', 'Extend Nomads on Hostelworld'],
@@ -288,8 +288,11 @@ const TODOS = [
   ['kr-td-cash', 'Withdraw THB for fees (Din Daeng Doi 50, Dragon Crest 200, Hong 300, Maya 400, climbing ~1,500 each)', '2026-12-11', '', ''],
   ['kr-td-emerald', 'Book the 4 Islands afternoon tour for Fri 18 (pickup after the 12:00 speedboat)', '2026-12-17', 'https://www.getyourguide.com/s/?q=4%20islands%20afternoon%20Krabi', 'GetYourGuide (or any Ao Nang tour desk)'],
   ['kr-td-ddd', 'Book a 05:00 driver for Din Daeng Doi + Ao Thalane on Sat 12, and check the tide', '2026-12-11', g('Ao Nang private driver half day Din Daeng Doi sunrise'), 'Hotel desk, or Grab the night before'],
-  ['kr-td-climb', 'Book a half-day rock climbing course in Railay for Wed 16 morning', '2026-12-15', g('Railay rock climbing half day course beginner'), 'Basecamp Tonsai / Real Rocks / King Climbers']
-].map(([id, text, due, link, linkLabel]) => ({ id, text, due, link, linkLabel, done: false, doneBy: null, updatedAt: KRABI_SEED_TS }));
+  ['kr-td-climb', 'Book a half-day rock climbing course in Railay for Tue 15 morning (08:30)', '2026-12-13', g('Railay rock climbing half day course beginner'), 'Basecamp Tonsai / Real Rocks / King Climbers'],
+  ['kr-td-hong', 'Book the early-bird Hong Island tour for Wed 16, ask for a vegan lunch box', '2026-12-14', 'https://www.getyourguide.com/s/?q=Hong%20Island%20early%20bird%20Krabi', 'GetYourGuide (or your hotel tour desk)'],
+  ['kr-td-reeve', 'Reserve a Reeve Beach Club daybed for Mon 14 evening', '2026-12-12', g('Reeve Beach Club Krabi reservation'), 'Reeve Beach Club (WhatsApp/website)']
+].map(([id, text, due, link, linkLabel]) => ({ id, text, due, link, linkLabel, done: false, doneBy: null, updatedAt: KRABI_SEED_TS }))
+  .sort((a, b) => a.due.localeCompare(b.due)); // soonest deadline first
 
 export function createKrabi2026Trip() {
   const trip = createTripFromPlan(parsePlanText(KRABI_PLAN_TEXT, { refYmd: '2026-12-01' }), {

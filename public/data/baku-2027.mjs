@@ -150,7 +150,7 @@ const POOL = [
 ];
 
 export function createBaku2027Trip() {
-  const trip = createTripFromPlan(parsePlanText(PLAN_TEXT, { refYmd: '2026-12-01' }), {"id": "baku-2027", "name": "Baku & Gobustan", "destination": "Baku, Azerbaijan", "mapArea": "Baku, Azerbaijan", "geo": {"lat": 40.41, "lon": 49.87}, "flag": "🇦🇿", "timezone": "Asia/Baku", "currency": "AZN", "currencyRates": {"perAed": 0.463, "inrPer100": 4980, "symbol": "₼"}, "heatBreak": false, "emergency": {"contacts": [{"label": "Emergency", "phone": "112"}, {"label": "Police", "phone": "102"}, {"label": "Ambulance", "phone": "103"}], "note": "Show drivers the hotel name and address in Azerbaijani."}, "dietaryMode": "Vegetarian"}, 'seed', SEED_TS, { idFor: (day, n) => `bk-d${day}-${n}` });
+  const trip = createTripFromPlan(parsePlanText(PLAN_TEXT, { refYmd: '2026-12-01' }), {"id": "baku-2027", "name": "Baku & Gobustan", "destination": "Baku, Azerbaijan", "mapArea": "Baku, Azerbaijan", "geo": {"lat": 40.41, "lon": 49.87}, "flag": "🇦🇿", "timezone": "Asia/Baku", "currency": "AZN", "currencyRates": {"perAed": 0.463, "inrPer100": 4980, "symbol": "₼"}, "heatBreak": false, "emergency": {"contacts": [{"label": "Emergency", "phone": "112"}, {"label": "Police", "phone": "102"}, {"label": "Ambulance", "phone": "103"}], "note": "Show drivers the hotel name and address in Azerbaijani."}, "dietaryMode": "Vegetarian", "seedVersion": 2}, 'seed', SEED_TS, { idFor: (day, n) => `bk-d${day}-${n}` });
   for (const s of Object.values(trip.stops)) {
     const hit = DETAILS.find(([prefix]) => s.title.toLowerCase().startsWith(prefix.toLowerCase()));
     if (hit) Object.assign(s, hit[1]);
@@ -236,43 +236,59 @@ export function createBaku2027Trip() {
     "nextStep": "Book UAE ↔ GYD flights"
   }
 ].map(stampIt);
+  // Ranked most important first: what · where · by when.
   trip.todos = [
-  {
-    "id": "baku-td-1",
-    "text": "Cancel duplicate Holiday Inn Baku IHG #45536592 (12–13 Mar) before 11 Mar 16:00",
-    "due": "",
-    "done": false,
-    "doneBy": null
-  },
-  {
-    "id": "baku-td-2",
-    "text": "Cancel duplicate Holiday Inn Baku IHG #87021481 (13–14 Mar) before 12 Mar 16:00",
-    "due": "",
-    "done": false,
-    "doneBy": null
-  },
-  {
-    "id": "baku-td-3",
-    "text": "Book UAE ↔ Baku (GYD) direct flights for 10–14 Mar 2027",
-    "due": "",
-    "done": false,
-    "doneBy": null
-  },
-  {
-    "id": "baku-td-4",
-    "text": "Apply for Azerbaijan ASAN e-Visa (3 working days, $26 USD) ~2 weeks prior",
-    "due": "",
-    "done": false,
-    "doneBy": null
-  },
-  {
-    "id": "baku-td-5",
-    "text": "Install Bolt taxi app + carry ~100 AZN cash for Gobustan Lada & Yashil Bazar",
-    "due": "",
-    "done": false,
-    "doneBy": null
-  }
-].map(stampIt);
+    {
+      "id": "baku-td-3",
+      "text": "Book UAE ↔ Baku (GYD) direct flights, 10–14 Mar · flydubai / AZAL / Air Arabia · by 10 Jan 2027 (fares climb after)",
+      "due": "2027-01-10",
+      "link": "https://www.skyscanner.ae/transport/flights/dxb/gyd/270310/270314/",
+      "linkLabel": "Compare on Skyscanner, book direct with the airline",
+      "done": false,
+      "doneBy": null,
+      "updatedBy": "seed"
+    },
+    {
+      "id": "baku-td-4",
+      "text": "Azerbaijan e-Visa for both · evisa.gov.az (ASAN, ~$26, 3 working days) · by 24 Feb 2027",
+      "due": "2027-02-24",
+      "link": "https://evisa.gov.az/en/",
+      "linkLabel": "Official ASAN e-Visa site only",
+      "done": false,
+      "doneBy": null,
+      "updatedBy": "seed"
+    },
+    {
+      "id": "baku-td-1",
+      "text": "Cancel duplicate Holiday Inn Baku #45536592 (12–13 Mar) · IHG app › Stays · before 11 Mar 16:00",
+      "due": "2027-03-11",
+      "link": "https://www.ihg.com/",
+      "linkLabel": "IHG app › Stays",
+      "done": false,
+      "doneBy": null,
+      "updatedBy": "seed"
+    },
+    {
+      "id": "baku-td-2",
+      "text": "Cancel duplicate Holiday Inn Baku #87021481 (13–14 Mar) · IHG app › Stays · before 12 Mar 16:00",
+      "due": "2027-03-12",
+      "link": "https://www.ihg.com/",
+      "linkLabel": "IHG app › Stays",
+      "done": false,
+      "doneBy": null,
+      "updatedBy": "seed"
+    },
+    {
+      "id": "baku-td-5",
+      "text": "Install Bolt and carry ~100 AZN cash (Gobustan Lada, Yashil Bazar) · Bolt app + airport ATM · by 9 Mar 2027",
+      "due": "2027-03-09",
+      "link": "https://bolt.eu/en-az/",
+      "linkLabel": "Bolt (Baku's main taxi app)",
+      "done": false,
+      "doneBy": null,
+      "updatedBy": "seed"
+    }
+  ].map(stampIt);
   trip.packingExtras = [
   {
     "id": "baku-pk-1",
