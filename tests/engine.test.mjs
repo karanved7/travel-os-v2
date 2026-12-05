@@ -16,9 +16,29 @@ import {
   parseAiImportPayload,
   applyAiPatchToTrip,
   exportTripToCsv,
-  mergeLockedRemoteState
+  mergeLockedRemoteState,
+  DEFAULT_CORE_PACKING,
+  upgradeWorkspaceSchema,
+  toggleCorePackingItem,
+  addCorePackingItem,
+  deleteCorePackingItem,
+  resetCorePackingTicks,
+  toggleTripExtraPacking,
+  addTripExtraPacking,
+  isExtraPacked,
+  toggleTripTodo,
+  addTripTodo,
+  deleteTripTodo,
+  updateSlotInline,
+  getSmartSuggestionsForSlot,
+  applySmartSuggestion,
+  parseBookingConfirmationText,
+  exportTripToIcs
 } from '../public/lib/engine.mjs';
 import { createKrabi2026Trip } from '../public/data/krabi-2026.mjs';
+import { createBaku2027Trip } from '../public/data/baku-2027.mjs';
+import { createAntalya2027Trip } from '../public/data/antalya-2027.mjs';
+import { onRequestGet as connectorsGet, onRequestPost as connectorsPost } from '../functions/api/connectors.js';
 import { onRequestGet as syncGet, onRequestPost as syncPost } from '../functions/api/sync.js';
 import { onRequestGet as eventsGet } from '../functions/api/events.js';
 
@@ -36,11 +56,11 @@ function createMemoryKv() {
   };
 }
 
-test('Krabi 2026 seed integrity: 14 days, 42 scheduled slots (29 MUST / 13 HIGH), 11 pool, 11 bookings', () => {
+test('Krabi 2026 seed integrity: 14 days, 42 scheduled slots (29 MUST / 13 HIGH), 11 pool, 13 bookings', () => {
   const krabi = createKrabi2026Trip();
   assert.equal(Object.keys(krabi.daySchedule).length, 14);
   assert.equal(krabi.poolIds.length, 11);
-  assert.equal(krabi.bookings.length, 11);
+  assert.equal(krabi.bookings.length, 13);
 
   let scheduled = 0;
   let must = 0;
@@ -64,7 +84,7 @@ test('Krabi 2026 seed integrity: 14 days, 42 scheduled slots (29 MUST / 13 HIGH)
   assert.equal(actionBookings.length, 2);
 
   const uniqueBookingIds = new Set(krabi.bookings.map((b) => b.id));
-  assert.equal(uniqueBookingIds.size, 11);
+  assert.equal(uniqueBookingIds.size, 13);
   assert.ok(krabi.bookings.some((b) => b.code.includes('HMRWQ8MQFM')));
   assert.ok(krabi.bookings.some((b) => b.code.includes('28672398')));
   assert.ok(krabi.bookings.some((b) => b.code.includes('81678293')));
@@ -313,7 +333,7 @@ test('Local Pages+KV dev server handles GET/POST /api/sync and /api/events over 
     assert.equal(r2.status, 200);
     const j2 = await r2.json();
     assert.equal(j2.locked, false);
-    assert.equal(j2.workspace.trips['krabi-2026'].bookings.length, 11);
+    assert.equal(j2.workspace.trips['krabi-2026'].bookings.length, 13);
 
     // 3. POST mutated full workspace (simulating browser phone A check-off + swap)
     let tripA = toggleSlotDone(j2.workspace.trips['krabi-2026'], 'krabi-d1-am', { actor: 'Radhika', now: Date.now() });
@@ -341,4 +361,284 @@ test('Local Pages+KV dev server handles GET/POST /api/sync and /api/events over 
     await new Promise((resolve) => srv.close(resolve));
     fs.rmSync(tmpKv, { force: true });
   }
+});
+
+// ============================================================
+// Travel OS v2: multi-trip seeds, shared core packing, todos,
+// smart AI suggestions, inline edit, voucher parser, ICS, connectors
+// ============================================================
+
+function seedTrips() {
+  return [createKrabi2026Trip(), createBaku2027Trip(), createAntalya2027Trip()];
+}
+
+function assertTripIntegrity(trip, days) {
+  assert.equal(Object.keys(trip.daySchedule).length, days);
+  for (let d = 1; d <= days; d++) {
+    for (const w of WINDOWS) {
+      const sid = trip.daySchedule[d][w];
+      assert.ok(trip.slotsById[sid], `${trip.id}: missing slot Day ${d} ${w}`);
+    }
+  }
+  for (const pid of trip.poolIds) assert.ok(trip.slotsById[pid], `${trip.id}: missing pool slot ${pid}`);
+  assert.equal(new Set(trip.bookings.map((b) => b.id)).size, trip.bookings.length);
+}
+
+test('v2 seeds: Baku 2027 (AZN, 5 days) and Antalya 2027 (TRY, 4 days) are complete', () => {
+  const baku = createBaku2027Trip();
+  assert.equal(baku.id, 'baku-2027');
+  assert.equal(baku.currency, 'AZN');
+  assert.equal(baku.startDate, '2027-03-10');
+  assert.equal(baku.endDate, '2027-03-14');
+  assertTripIntegrity(baku, 5);
+  assert.equal(baku.bookings.length, 6);
+  assert.ok(baku.bookings.some((b) => b.code.includes('84463284')));
+  assert.ok(baku.todos.length > 0);
+  assert.equal(baku.packingExtras.length, 4);
+  assert.ok(baku.chefCards.length > 0);
+
+  const antalya = createAntalya2027Trip();
+  assert.equal(antalya.id, 'antalya-2027');
+  assert.equal(antalya.currency, 'TRY');
+  assert.equal(antalya.startDate, '2027-05-15');
+  assert.equal(antalya.endDate, '2027-05-18');
+  assertTripIntegrity(antalya, 4);
+  assert.ok(antalya.bookings.some((b) => b.code.includes('63414516')));
+  assert.ok(antalya.bookings.some((b) => b.code.includes('27716207')));
+
+  // Seeded destination extras carry both packed + done flags, all unpacked
+  for (const trip of [createKrabi2026Trip(), baku, antalya]) {
+    for (const ex of trip.packingExtras) {
+      assert.equal(ex.packed, false, `${ex.id} packed`);
+      assert.equal(ex.done, false, `${ex.id} done`);
+    }
+  }
+});
+
+test('upgradeWorkspaceSchema lifts a v2 Krabi-only workspace to v3 with all trips, core list & connectors', () => {
+  const legacy = createWorkspaceDefaults(createKrabi2026Trip(), '1224');
+  legacy.schemaVersion = 2;
+  delete legacy.corePackingList;
+  delete legacy.connectorPermissions;
+  delete legacy.connectedAppsFeed;
+  delete legacy.trips['baku-2027'];
+  legacy.trips['krabi-2026'].packingExtras = [{ id: 'old-pk', text: 'Old', done: true, doneBy: 'Radhika' }];
+
+  const up = upgradeWorkspaceSchema(legacy, seedTrips());
+  assert.equal(up.schemaVersion, 3);
+  assert.deepEqual(Object.keys(up.trips).sort(), ['antalya-2027', 'baku-2027', 'krabi-2026']);
+  assert.equal(up.corePackingList.length, DEFAULT_CORE_PACKING.length);
+  for (const k of ['gmail', 'gcalendar', 'gdrive', 'notion']) assert.ok(up.connectorPermissions[k]);
+  assert.ok(Array.isArray(up.connectedAppsFeed.items));
+
+  // Legacy { done } extra is normalized to packed and seed extras are backfilled
+  const krabiExtras = up.trips['krabi-2026'].packingExtras;
+  const old = krabiExtras.find((x) => x.id === 'old-pk');
+  assert.equal(old.packed, true);
+  assert.equal(old.done, true);
+  assert.ok(krabiExtras.some((x) => x.id === 'kr-pk-1'));
+
+  // Idempotent
+  const again = upgradeWorkspaceSchema(up, seedTrips());
+  assert.equal(again.corePackingList.length, up.corePackingList.length);
+  assert.equal(again.trips['krabi-2026'].bookings.length, up.trips['krabi-2026'].bookings.length);
+});
+
+test('Shared corePackingList: strike-through persists across trip switches and resets without losing items', () => {
+  let ws = upgradeWorkspaceSchema(createWorkspaceDefaults(seedTrips(), '1224'), seedTrips());
+  const firstId = ws.corePackingList[0].id;
+
+  ws = toggleCorePackingItem(ws, firstId, 'Radhika', 100);
+  assert.equal(ws.corePackingList[0].packed, true);
+  assert.equal(ws.corePackingList[0].updatedBy, 'Radhika');
+
+  // Switching active trip keeps the same shared tick
+  for (const tripId of ['baku-2027', 'antalya-2027', 'krabi-2026']) {
+    ws = { ...ws, activeTripId: tripId };
+    assert.equal(ws.corePackingList.find((i) => i.id === firstId).packed, true);
+  }
+
+  // Persistence through JSON (localStorage / KV) + schema upgrade
+  const persisted = upgradeWorkspaceSchema(JSON.parse(JSON.stringify(ws)), seedTrips());
+  assert.equal(persisted.corePackingList.find((i) => i.id === firstId).packed, true);
+
+  // Two-phone LWW merge: Radhika's newer tick survives a server copy where it was unpacked
+  const server = resetCorePackingTicks(ws, 'Karan', 50);
+  const merged = mergeWorkspaceState(server, ws);
+  assert.equal(merged.corePackingList.find((i) => i.id === firstId).packed, true);
+
+  // Add + delete custom item
+  ws = addCorePackingItem(ws, { text: 'Universal adapter', category: 'Tech & Power' }, 'Karan', 200);
+  const custom = ws.corePackingList.find((i) => i.text === 'Universal adapter');
+  assert.ok(custom);
+  assert.equal(ws.corePackingList.length, DEFAULT_CORE_PACKING.length + 1);
+  assert.equal(addCorePackingItem(ws, { text: '   ' }), ws, 'blank text is ignored');
+
+  // Reset ticks keeps every item but unpacks all
+  const reset = resetCorePackingTicks(ws, 'Karan', 300);
+  assert.equal(reset.corePackingList.length, ws.corePackingList.length);
+  assert.ok(reset.corePackingList.every((i) => i.packed === false));
+
+  const removed = deleteCorePackingItem(reset, custom.id);
+  assert.ok(!removed.corePackingList.some((i) => i.id === custom.id));
+  assert.ok(removed.deletedCorePackingIds.includes(custom.id));
+});
+
+test('Destination extras toggle packed + done together; added extras start unpacked', () => {
+  const baku = createBaku2027Trip();
+  const t1 = toggleTripExtraPacking(baku, 'baku-pk-1', 'Radhika', 10);
+  const item = t1.packingExtras.find((x) => x.id === 'baku-pk-1');
+  assert.equal(item.packed, true);
+  assert.equal(item.done, true);
+  assert.equal(item.doneBy, 'Radhika');
+  assert.equal(isExtraPacked(item), true);
+
+  const t2 = toggleTripExtraPacking(t1, 'baku-pk-1', 'Karan', 11);
+  const item2 = t2.packingExtras.find((x) => x.id === 'baku-pk-1');
+  assert.equal(item2.packed, false);
+  assert.equal(item2.done, false);
+  assert.equal(item2.doneBy, null);
+
+  // A legacy { done: true } item without packed reads as packed and toggles off cleanly
+  const legacy = { ...baku, packingExtras: [{ id: 'x', text: 'X', done: true, doneBy: 'Karan' }] };
+  assert.equal(isExtraPacked(legacy.packingExtras[0]), true);
+  assert.equal(toggleTripExtraPacking(legacy, 'x', 'Karan', 12).packingExtras[0].packed, false);
+
+  const t3 = addTripExtraPacking(baku, { text: 'Thermal gloves' }, 'Karan', 13);
+  const added = t3.packingExtras.at(-1);
+  assert.equal(added.text, 'Thermal gloves');
+  assert.equal(added.packed, false);
+  assert.equal(added.done, false);
+});
+
+test('Trip todos: add, toggle done/doneBy, delete with tombstone', () => {
+  const antalya = createAntalya2027Trip();
+  const startCount = antalya.todos.length;
+  const t1 = addTripTodo(antalya, { text: 'Book airport transfer', tag: 'Urgent', priority: 'high' }, 'Radhika', 50);
+  assert.equal(t1.todos.length, startCount + 1);
+  const added = t1.todos.at(-1);
+  assert.equal(added.done, false);
+
+  const t2 = toggleTripTodo(t1, added.id, 'Karan', 51);
+  const done = t2.todos.find((t) => t.id === added.id);
+  assert.equal(done.done, true);
+  assert.equal(done.doneBy, 'Karan');
+
+  const t3 = toggleTripTodo(t2, added.id, 'Karan', 52);
+  assert.equal(t3.todos.find((t) => t.id === added.id).done, false);
+
+  const t4 = deleteTripTodo(t3, added.id);
+  assert.equal(t4.todos.length, startCount);
+  assert.ok(t4.deletedTodoIds.includes(added.id));
+  assert.equal(toggleTripTodo(t4, 'missing', 'Karan'), t4);
+});
+
+test('Smart AI suggestions, 1-click apply and inline slot edit', () => {
+  for (const trip of seedTrips()) {
+    const sid = trip.daySchedule[1].AM;
+    const suggestions = getSmartSuggestionsForSlot(trip, sid);
+    assert.ok(suggestions.length > 0, `${trip.id}: no suggestions`);
+    assert.ok(suggestions.length <= 6);
+    const titles = suggestions.map((s) => s.title.trim().toLowerCase());
+    assert.equal(new Set(titles).size, titles.length, 'suggestions are de-duplicated');
+
+    const applied = applySmartSuggestion(trip, sid, suggestions[0], 'Radhika', 1000);
+    assert.equal(applied.slotsById[sid].title, suggestions[0].title);
+    assert.equal(applied.slotsById[sid].updatedBy, 'Radhika');
+    assert.equal(applied.daySchedule[1].AM, sid, 'slot stays in its window');
+  }
+
+  const baku = createBaku2027Trip();
+  const sid = baku.daySchedule[2].PM;
+  const edited = updateSlotInline(baku, sid, { title: 'Flame Towers night walk', zone: 'Highland Park', vegSpot: 'Firuze' }, 'Karan', 2000);
+  assert.equal(edited.slotsById[sid].title, 'Flame Towers night walk');
+  assert.equal(edited.slotsById[sid].zone, 'Highland Park');
+  assert.equal(edited.slotsById[sid].vegSpot, 'Firuze');
+  assert.equal(baku.slotsById[sid].title !== 'Flame Towers night walk', true, 'original trip is not mutated');
+  assert.equal(updateSlotInline(baku, 'no-such-slot', { title: 'x' }), baku);
+});
+
+test('parseBookingConfirmationText extracts provider, code, amount and trip guess', () => {
+  assert.equal(parseBookingConfirmationText(''), null);
+  const ihg = parseBookingConfirmationText('IHG Holiday Inn Lara confirmation number 27716207. Antalya, May 17 2027 - May 18 2027. Total 136.00 EUR');
+  assert.equal(ihg.provider, 'IHG');
+  assert.equal(ihg.type, 'Hotel');
+  assert.match(ihg.code, /27716207/);
+  assert.match(ihg.amount, /136/);
+  assert.equal(ihg.tripIdGuess, 'antalya-2027');
+  assert.equal(ihg.booking.status, 'Confirmed');
+  assert.equal(ihg.booking.code, ihg.code);
+});
+
+test('exportTripToIcs produces a valid VCALENDAR with one event per scheduled slot', () => {
+  for (const trip of seedTrips()) {
+    const ics = exportTripToIcs(trip);
+    assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\n'), `${trip.id}: CRLF header`);
+    assert.ok(ics.trimEnd().endsWith('END:VCALENDAR'));
+    const events = (ics.match(/BEGIN:VEVENT/g) || []).length;
+    assert.equal(events, (ics.match(/END:VEVENT/g) || []).length);
+    assert.ok(events >= Object.keys(trip.daySchedule).length * WINDOWS.length, `${trip.id}: ${events} events`);
+    assert.match(ics, /DTSTART:\d{8}T\d{6}/);
+  }
+  assert.equal(exportTripToIcs(null), '');
+});
+
+test('/api/connectors: PIN-gated permissions, sync_live gating and voucher import', async () => {
+  const kv = createMemoryKv();
+  const env = { TRAVEL_OS_KV: kv, DEFAULT_TRIP_PIN: '1224' };
+  const post = (body, pin = '1224') => connectorsPost({
+    request: new Request('https://example.test/api/connectors', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(pin ? { 'x-travel-pin': pin } : {}) },
+      body: JSON.stringify(body)
+    }),
+    env
+  });
+
+  const r1 = await connectorsGet({ request: new Request('https://example.test/api/connectors'), env });
+  assert.equal(r1.status, 200);
+  const j1 = await r1.json();
+  assert.equal(j1.ok, true);
+  assert.deepEqual(j1.connectors.map((c) => c.id), ['gmail', 'gcalendar', 'gdrive', 'notion']);
+  assert.ok(j1.connectors.every((c) => c.scope === 'readonly'));
+
+  // No PIN -> 401
+  const denied = await post({ action: 'set_permissions', permissions: { gmail: true } }, '');
+  assert.equal(denied.status, 401);
+
+  // sync_live without any permitted source -> 403
+  const blocked = await post({ action: 'sync_live', items: [] });
+  assert.equal(blocked.status, 403);
+
+  // Grant Gmail
+  const granted = await post({ action: 'set_permissions', permissions: { gmail: true } });
+  assert.equal(granted.status, 200);
+  const jg = await granted.json();
+  assert.equal(jg.permissions.gmail.enabled, true);
+
+  const r2 = await connectorsGet({ request: new Request('https://example.test/api/connectors'), env });
+  const j2 = await r2.json();
+  assert.equal(j2.connectors.find((c) => c.id === 'gmail').enabled, true);
+
+  // sync_live now succeeds and stores ingested items
+  const synced = await post({ action: 'sync_live', items: [{ id: 'feed-test-1', source: 'gmail', title: 'Test item' }] });
+  assert.equal(synced.status, 200);
+  const js = await synced.json();
+  assert.ok(js.feed.items.some((x) => x.id === 'feed-test-1'));
+  assert.deepEqual(js.sourcesScanned, ['gmail']);
+
+  // Voucher import adds a booking to the guessed trip, once
+  const voucher = 'IHG Crowne Plaza Antalya confirmation number 99990001. May 15 2027. Total 219.30 EUR';
+  const p1 = await post({ action: 'parse_voucher', text: voucher });
+  const jp1 = await p1.json();
+  assert.equal(jp1.ok, true);
+  assert.equal(jp1.targetTripId, 'antalya-2027');
+  assert.equal(jp1.bookingAdded, true);
+  assert.ok(jp1.workspace.trips['antalya-2027'].bookings.some((b) => b.code.includes('99990001')));
+
+  const p2 = await post({ action: 'parse_voucher', text: voucher });
+  assert.equal((await p2.json()).bookingAdded, false, 'duplicate voucher is not re-added');
+
+  const empty = await post({ action: 'parse_voucher', text: '' });
+  assert.equal(empty.status, 400);
 });
