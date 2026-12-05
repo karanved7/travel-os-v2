@@ -598,7 +598,7 @@ export function weatherByDay(trip, daily) {
   return out;
 }
 
-const OUTDOOR = /boat|island|snorkel|dive|scuba|kayak|beach|hike|trek|view ?point|crest|peak|lagoon|longtail|speedboat|sunset|waterfall|hot spring|emerald|cruise|bay|cave|park|rock climb|zip/i;
+const OUTDOOR = /boat|island|sunrise|snorkel|dive|scuba|kayak|beach|hike|trek|view ?point|crest|peak|lagoon|longtail|speedboat|sunset|waterfall|hot spring|emerald|cruise|bay|cave|park|rock climb|zip/i;
 const BOAT = /boat|island|snorkel|dive|scuba|kayak|longtail|speedboat|ferry|cruise|sail/i;
 
 /** Plain advice for upcoming days: rain on an outdoor day (with the driest nearby day to swap to), rough sea, extreme heat. */
@@ -992,6 +992,7 @@ export function createTripFromPlan(parsed, meta = {}, actor = 'Karan', ts = Date
     currency: meta.currency || '',
     currencyRates: meta.currencyRates || null,
     geo: meta.geo || null,
+    seedVersion: meta.seedVersion || 0,
     travelers: meta.travelers || ['Karan', 'Radhika'],
     soloFromDay: meta.soloFromDay || null,
     heatBreak: Boolean(meta.heatBreak),
@@ -1104,6 +1105,75 @@ export function createWorkspace(seedTrips = []) {
   };
 }
 
+const untouched = (x) => !x?.updatedBy || x.updatedBy === 'seed';
+
+/**
+ * Brings a stored seed trip up to a newer seed plan (server side, once per seedVersion).
+ * Items nobody edited by hand take the new seed; hand-edited items stay; seed items that
+ * left the plan are tombstoned. Everything changed is stamped `ts` so phones adopt it.
+ */
+export function refreshSeedTrip(stored, fresh, ts = Date.now()) {
+  const out = structuredClone(stored);
+  const stampSeed = (x) => ({ ...structuredClone(x), updatedAt: ts, updatedBy: 'seed' });
+  const same = (a, b) => {
+    const strip = ({ updatedAt, updatedBy, ...rest }) => rest;
+    return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
+  };
+
+  out.stops = out.stops || {};
+  const deadStops = new Set(out.deletedStopIds || []);
+  for (const [id, f] of Object.entries(fresh.stops || {})) {
+    if (deadStops.has(id)) continue;
+    const cur = out.stops[id];
+    if (!cur || (untouched(cur) && !same(cur, f)) || (!untouched(cur) && cur.title !== f.title)) out.stops[id] = stampSeed(f);
+  }
+  for (const [id, cur] of Object.entries(out.stops)) {
+    if (!fresh.stops?.[id] && untouched(cur)) { delete out.stops[id]; deadStops.add(id); }
+  }
+  out.deletedStopIds = Array.from(deadStops);
+
+  out.days = out.days || {};
+  for (const [k, f] of Object.entries(fresh.days || {})) {
+    const cur = out.days[k];
+    if (!cur || (untouched(cur) && !same(cur, f))) out.days[k] = stampSeed(f);
+  }
+
+  for (const [list, tomb] of [['bookings', 'deletedBookingIds'], ['todos', 'deletedTodoIds'], ['packingExtras', 'deletedPackingExtraIds']]) {
+    const dead = new Set(out[tomb] || []);
+    const freshById = new Map((fresh[list] || []).map((x) => [x.id, x]));
+    const next = [];
+    for (const cur of out[list] || []) {
+      const f = freshById.get(cur.id);
+      if (!f) { if (untouched(cur)) dead.add(cur.id); else next.push(cur); continue; }
+      next.push(untouched(cur) && !same(cur, f) ? stampSeed(f) : cur);
+      freshById.delete(cur.id);
+    }
+    for (const f of freshById.values()) if (!dead.has(f.id)) next.push(stampSeed(f));
+    out[list] = next;
+    out[tomb] = Array.from(dead);
+  }
+
+  out.seedVersion = fresh.seedVersion || 0;
+  out.metaUpdatedAt = { ...(out.metaUpdatedAt || {}), seedVersion: ts };
+  out.updatedAt = Math.max(ts, out.updatedAt || 0);
+  return out;
+}
+
+/** Refreshes every stored seed trip whose seedVersion is behind the code. Returns { ws, changed }. */
+export function upgradeSeedTrips(ws, seedTrips = [], ts = Date.now()) {
+  let changed = false;
+  const next = structuredClone(ws);
+  for (const seed of seedTrips) {
+    const cur = next.trips?.[seed.id];
+    if (!cur || (next.deletedTripIds || []).includes(seed.id)) continue;
+    if ((seed.seedVersion || 0) > (cur.seedVersion || 0)) {
+      next.trips[seed.id] = refreshSeedTrip(cur, seed, ts);
+      changed = true;
+    }
+  }
+  return { ws: next, changed };
+}
+
 /** Makes sure a stored workspace is v4; anything older is replaced by the seeds. */
 export function ensureWorkspace(ws, seedTrips = []) {
   if (!ws || typeof ws !== 'object' || Number(ws.schemaVersion) !== SCHEMA_VERSION || !ws.trips) {
@@ -1132,7 +1202,7 @@ function mergeList(curArr = [], incArr = [], dead = new Set()) {
 }
 
 const TRIP_META_KEYS = ['name', 'destination', 'mapArea', 'flag', 'startDate', 'endDate', 'timezone', 'currency',
-  'currencyRates', 'budgetAed', 'geo', 'travelers', 'soloFromDay', 'heatBreak', 'dietaryMode', 'vegZones', 'chefCards', 'scubaCenters', 'emergency'];
+  'currencyRates', 'budgetAed', 'geo', 'seedVersion', 'travelers', 'soloFromDay', 'heatBreak', 'dietaryMode', 'vegZones', 'chefCards', 'scubaCenters', 'emergency'];
 
 export function mergeTrip(a, b) {
   if (!a) return structuredClone(b);

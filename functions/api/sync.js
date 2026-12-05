@@ -1,4 +1,4 @@
-import { createWorkspace, ensureWorkspace, mergeWorkspace } from '../../public/lib/engine.mjs';
+import { createWorkspace, ensureWorkspace, mergeWorkspace, upgradeSeedTrips } from '../../public/lib/engine.mjs';
 import { createKrabi2026Trip } from '../../public/data/krabi-2026.mjs';
 import { createBaku2027Trip } from '../../public/data/baku-2027.mjs';
 import { createAntalya2027Trip } from '../../public/data/antalya-2027.mjs';
@@ -19,7 +19,16 @@ export function json(data, status = 200) {
 
 export async function loadOrSeedWorkspace(env) {
   const stored = env?.TRAVEL_OS_KV ? await env.TRAVEL_OS_KV.get(KV_KEY, 'json') : null;
-  if (stored && stored.trips) return ensureWorkspace(stored, getSeedTrips());
+  if (stored && stored.trips) {
+    const seeds = getSeedTrips();
+    const ws = ensureWorkspace(stored, seeds);
+    // A newer seed plan in the code (seedVersion) is applied once and saved, so every phone gets it.
+    const up = upgradeSeedTrips(ws, seeds);
+    if (!up.changed) return ws;
+    up.ws.revision = Math.max((ws.revision || 1) + 1, Date.now());
+    if (env?.TRAVEL_OS_KV) await env.TRAVEL_OS_KV.put(KV_KEY, JSON.stringify(up.ws));
+    return up.ws;
+  }
   const fresh = createWorkspace(getSeedTrips());
   if (env?.TRAVEL_OS_KV) await env.TRAVEL_OS_KV.put(KV_KEY, JSON.stringify(fresh));
   return fresh;

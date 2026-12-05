@@ -103,8 +103,13 @@ test('Krabi seed: new plan, Tiger Cave out, Dragon Crest and scuba on different 
     const txt = day(d);
     assert.ok(!(/Dragon Crest/.test(txt) && /Scuba/.test(txt)), `Dragon Crest and scuba share day ${d}`);
   }
-  assert.match(day(2), /Dragon Crest/);
+  assert.match(day(2), /^Din Daeng Doi sunrise \| Ao Thalane mangrove kayak/, 'Saturday: sunrise, then the kayak');
   assert.match(day(3), /Scuba/);
+  assert.match(day(4), /^Dragon Crest/, 'Dragon Crest the day after scuba');
+  assert.match(day(6), /Longtail to Railay.*Rock climbing.*Railay West.*Longtail back/, 'Railay is one full day trip with climbing');
+  assert.match(String(t.days[6].base), /Blue Tara/, 'no Railay overnight');
+  assert.match(String(t.days[7].base), /Phi Phi/, 'the night of 17 Dec is on Phi Phi');
+  for (let d = 9; d <= 14; d++) assert.doesNotMatch(day(d), /Din Daeng Doi|Ao Thalane/, 'not repeated on the solo days');
   assert.match(day(8), /Speedboat to Ao Nang/);
   assert.equal(E.dayStops(t, 8)[1].time, '12:00');
   // ids are deterministic so the server seed and phone seed never duplicate stops
@@ -247,7 +252,7 @@ test('orderedDays puts today first and finished days last (most recent first)', 
 
 test('dayBrief lists first start, cash and close deadlines', () => {
   const t = createKrabi2026Trip();
-  const b = E.dayBrief(t, 2);
+  const b = E.dayBrief(t, 4);
   assert.equal(b.first.title, 'Dragon Crest hike');
   assert.ok(b.cash.some((c) => /200 THB/.test(c.cash)));
   const b4 = E.dayBrief(t, 4);
@@ -264,7 +269,7 @@ test('heat break divider sits between morning and afternoon stops only', () => {
 
 test('dayRouteUrl builds a Google Maps multi-stop route', () => {
   const t = createKrabi2026Trip();
-  const url = E.dayRouteUrl(t, 2);
+  const url = E.dayRouteUrl(t, 4);
   assert.match(url, /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/);
   assert.match(decodeURIComponent(url), /Dragon Crest Mountain trailhead/);
   assert.doesNotMatch(decodeURIComponent(url), /Lunch & AC rest/, 'rest stops are left out of routes');
@@ -429,8 +434,8 @@ test('weather: forecast URL, per-day view, rain swap advice, packing ideas', () 
 
   const tips = E.weatherAdvice(t, wx, '2026-12-11');
   const rain = tips.find((x) => x.kind === 'rain');
-  assert.equal(rain.day, 2, 'Dragon Crest day flagged');
-  assert.match(rain.text, /Dragon Crest/);
+  assert.equal(rain.day, 2, 'Saturday outdoor day flagged');
+  assert.match(rain.text, /Din Daeng Doi/);
   assert.equal(rain.swapDay, 4, 'driest later day offered');
   assert.ok(tips.some((x) => x.kind === 'wind' && x.day === 3), 'gusty dive day flagged');
   assert.equal(E.weatherAdvice(t, wx, '2026-12-13').filter((x) => x.day < 3).length, 0, 'past days get no advice');
@@ -442,4 +447,41 @@ test('weather: forecast URL, per-day view, rain swap advice, packing ideas', () 
   assert.ok(pack.includes('Electrolyte sachets'));
   const t2 = E.addExtra(t, 'Poncho', 'Karan');
   assert.ok(!E.weatherPacking(wx, ws, t2).some((x) => /Poncho/.test(x.text)), 'already packed items are skipped');
+});
+
+test('seed upgrade: the live copy takes the new plan once, keeps hand edits, drops stale seed items', async () => {
+  const fresh = createKrabi2026Trip();
+  // A stored v1 copy: old Saturday plan, one hand-ticked stop, one user stop, one stale seed booking.
+  const old = structuredClone(fresh);
+  old.seedVersion = 0;
+  old.stops['kr-d2-1'] = { ...old.stops['kr-d2-1'], title: 'Dragon Crest hike', updatedBy: 'seed' };
+  old.stops['kr-d1-1'] = { ...old.stops['kr-d1-1'], done: true, doneBy: 'Radhika', updatedBy: 'Radhika', updatedAt: NOW - 5000 };
+  old.stops['kr-d99-1'] = { id: 'kr-d99-1', title: 'Old seed stop', day: 3, order: 9, updatedAt: 1, updatedBy: 'seed' };
+  old.stops['mine'] = { id: 'mine', title: 'My own stop', day: 3, order: 10, updatedAt: NOW - 4000, updatedBy: 'Karan' };
+  old.bookings = [...old.bookings, { id: 'bk-old', service: 'Gone', updatedAt: 1 }];
+  const ws = E.createWorkspace([old]);
+
+  const { ws: up, changed } = E.upgradeSeedTrips(ws, [fresh], NOW);
+  assert.equal(changed, true);
+  const t = up.trips['krabi-2026'];
+  assert.equal(t.seedVersion, fresh.seedVersion);
+  assert.equal(t.stops['kr-d2-1'].title, 'Din Daeng Doi sunrise');
+  assert.equal(t.stops['kr-d2-1'].updatedAt, NOW, 'stamped so phones adopt it');
+  assert.equal(t.stops['kr-d1-1'].done, true, 'hand tick kept');
+  assert.ok(!t.stops['kr-d99-1'] && t.deletedStopIds.includes('kr-d99-1'), 'stale seed stop removed');
+  assert.ok(t.stops.mine, 'user stop kept');
+  assert.ok(!t.bookings.some((b) => b.id === 'bk-old') && t.deletedBookingIds.includes('bk-old'));
+  assert.equal(E.upgradeSeedTrips(up, [fresh], NOW + 1).changed, false, 'only once');
+
+  // A phone still holding the old copy converges on the new plan.
+  const phone = E.mergeWorkspace(up, ws);
+  assert.equal(phone.trips['krabi-2026'].stops['kr-d2-1'].title, 'Din Daeng Doi sunrise');
+  assert.equal(phone.trips['krabi-2026'].seedVersion, fresh.seedVersion);
+
+  // Server: a stored older copy is upgraded and saved on the next GET.
+  const kv = memKv();
+  await kv.put('workspace:v4', JSON.stringify(ws));
+  const g = await (await syncGet({ request: new Request('http://x/api/sync'), env: { TRAVEL_OS_KV: kv } })).json();
+  assert.equal(g.workspace.trips['krabi-2026'].stops['kr-d2-1'].title, 'Din Daeng Doi sunrise');
+  assert.equal(JSON.parse(await kv.get('workspace:v4')).trips['krabi-2026'].seedVersion, fresh.seedVersion);
 });

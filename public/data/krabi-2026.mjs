@@ -5,19 +5,23 @@ import { parsePlanText, createTripFromPlan } from '../lib/engine.mjs';
 
 export const KRABI_SEED_TS = 1796083200000;
 
+// Bump when the plan below changes: the server then refreshes the live copy once
+// (stops and bookings nobody has edited by hand), so phones pick up the new plan.
+export const KRABI_SEED_VERSION = 2;
+
 export const KRABI_PLAN_TEXT = `# Krabi & Koh Phi Phi
 Fri, 11 Dec 2026 (Holiday Inn Ao Nang): KBV arrival (11:00) → Check in, nap & pool (afternoon) → Ao Nang Beach (sunset)
-Sat, 12 Dec 2026 (Holiday Inn Ao Nang): Dragon Crest hike (08:00) → Lunch & AC rest (midday) → Tubkaek Beach (sunset)
+Sat, 12 Dec 2026 (Holiday Inn Ao Nang): Din Daeng Doi sunrise (05:00) → Ao Thalane mangrove kayak (08:00) → Lunch & AC rest (midday) → Monkey Trail (sunset) → Ao Nang Night Market (night)
 Sun, 13 Dec 2026 (Holiday Inn Ao Nang): Scuba: pool session + 2 boat dives (morning) → Nopparat Thara (sunset)
-Mon, 14 Dec 2026 (Holiday Inn → Blue Tara): 4 Islands tour: Thale Waek, Chicken, Poda (morning) → Monkey Trail (sunset) → Ao Nang Night Market (night)
-Tue, 15 Dec 2026 (Blue Tara): Hong Island tour: Hong Lagoon, 360° Viewpoint, Lao Lading, Pakbia (morning) → Reeve Beach Club (evening)
-Wed, 16 Dec 2026 (Blue Tara): Longtail to Railay (early AM) → Rock climbing at Tonsai (morning) → Phra Nang Cave Beach (midday) → Railay Viewpoint & Princess Lagoon (afternoon) → Railay West (sunset)
+Mon, 14 Dec 2026 (Holiday Inn → Blue Tara): Dragon Crest hike (07:30) → Tubkaek Beach lunch & swim (midday) → Check in & massage (afternoon) → Reeve Beach Club (evening)
+Tue, 15 Dec 2026 (Blue Tara): Hong Island tour: Hong Lagoon, 360° Viewpoint, Lao Lading, Pakbia (morning) → Pool & rest (afternoon) → Ao Nang Beach walk (sunset)
+Wed, 16 Dec 2026 (Blue Tara · Railay day trip): Longtail to Railay (07:30) → Rock climbing, half-day course (08:30) → Phra Nang Cave Beach (midday) → Railay Viewpoint & Princess Lagoon (afternoon) → Railay West (sunset) → Longtail back to Ao Nang (night)
 Thu, 17 Dec 2026 (Blue Tara → Koh Phi Phi): Ferry to Phi Phi (morning) → Long Beach shark snorkel (afternoon) → Phi Phi Viewpoints 1–3 (sunset) → Loh Dalum (night)
-Fri, 18 Dec 2026 (Phi Phi → Nomads Ao Nang · Radhika's last day): Sunrise tour: Maya Bay, Pileh Lagoon, Viking Cave, Monkey Beach, Bamboo Island (06:00) → Speedboat to Ao Nang (12:00) → Emerald Pool & Hot Springs (afternoon) → Nomads night (night)
-Sat, 19 Dec 2026 (Nomads Ao Nang · Radhika flies · Solo): Din Daeng Doi (sunrise) → Bamboo rafting + ATV (morning) → Nomads pool party & bar crawl (night)
+Fri, 18 Dec 2026 (Phi Phi → Nomads Ao Nang · Radhika's last day): Sunrise tour: Maya Bay, Pileh Lagoon, Viking Cave, Monkey Beach, Bamboo Island (06:00) → Speedboat to Ao Nang (12:00) → 7 Islands sunset + plankton swim (afternoon) → Nomads night (night)
+Sat, 19 Dec 2026 (Nomads Ao Nang · Radhika flies · Solo): See Radhika off (morning) → Bamboo rafting + ATV (afternoon) → Nomads pool party & bar crawl (night)
 Sun, 20 Dec 2026 (Nomads Ao Nang · Solo): Klong Muang Beach (afternoon) → Nomads quiz & Muay Thai night (night)
 Mon, 21 Dec 2026 (Krabi mainland · Solo): Black Crab Pier & Khao Khanab Nam caves (morning) → Krabi Town (evening)
-Tue, 22 Dec 2026 (Krabi mainland · Solo): Ao Thalane mangrove kayak (morning) → Kuan Nom Saow Viewpoint (sunset)
+Tue, 22 Dec 2026 (Krabi mainland · Solo): Emerald Pool & Hot Springs (morning) → Kuan Nom Saow Viewpoint (sunset)
 Wed, 23 Dec 2026 (Krabi mainland · Solo): Thai massage or cooking class (morning) → Ao Nang (sunset)
 Thu, 24 Dec 2026 (Departure): Leave for KBV (09:00) → Flight FZ 1464 (12:00)`;
 
@@ -26,17 +30,24 @@ const DETAILS = [
   ['KBV arrival', { note: 'FZ 1463 lands 11:00. Pre-paid 900 THB transfer with Holiday Inn.', place: 'Krabi International Airport', veg: 'Pre-booked veg meal on board' }],
   ['Check in, nap', { noMap: true, veg: 'PLANT-ERIAN (400 m from Holiday Inn)' }],
   ['Ao Nang Beach', { veg: 'The Hilltop Ao Nang (free hotel shuttle)' }],
-  ['Dragon Crest', { cash: '200 THB park fee', note: 'Gate opens ~08:00. 4–5 h out and back, steep start. 3 L water each.', place: 'Dragon Crest Mountain trailhead Tubkaek', veg: 'Cafe 8.98 Ao Nang after' }],
+  ['Din Daeng Doi', { cash: '50 THB entry', note: 'Leave Ao Nang 05:00 (~30–45 min drive) for a ~06:30 sunrise. Easy 10-min walk with steps at the end: bring a torch. Sea of mist on clear mornings.', place: 'Din Daeng Doi Viewpoint Krabi' }],
+  ['Ao Thalane', { cash: '~500 THB kayak (or a guided tour)', note: '~40 min from Din Daeng Doi. 2–3 h paddle through mangrove channels and limestone cliffs. Mid to high tide is easiest: check the tide for Sat 12.', place: 'Ao Thalane Kayak Krabi' }],
   ['Lunch & AC rest', { noMap: true, veg: 'Thongyib Thongyod Brunch & Cafe (AC)' }],
+  ['Dragon Crest', { cash: '200 THB park fee', note: 'The day after the dives (18 h+ surface interval, fine for a 560 m hill). 4–5 h out and back, steep start. 3 L water each. Ask Holiday Inn for a late check-out or leave bags at the desk.', place: 'Dragon Crest Mountain trailhead Tubkaek', veg: 'Cafe 8.98 Ao Nang after' }],
   ['Tubkaek Beach', { veg: 'Kodam Kitchen', note: 'Right below the Dragon Crest trail.' }],
+  ['Check in & massage', { noMap: true, note: 'Blue Tara check-in 14:00. Foot and back massage after the hike.' }],
+  ['Pool & rest', { noMap: true }],
+  ['Ao Nang Beach walk', { veg: 'The Hilltop Ao Nang' }],
+  ['7 Islands sunset', { cash: 'National park fee, cash', note: 'Pickup ~13:30–14:00, back ~20:00. Chicken, Tup and Poda islands, sunset BBQ, night swim with glowing plankton. Book the day before. Easy swap: massage + farewell dinner (in Ideas).' }],
+  ['See Radhika off', { noMap: true, note: 'She flies home today.' }],
   ['Scuba', { note: 'Sawasdee Divers +66 65 539 9770. Ask to fit the pool session and both boat dives on Sun 13. If they need two days, do the pool session Fri 11 ~16:00.', place: 'Sawasdee Divers Ao Nang', veg: 'Hello Blue Monkey @Home (AC)' }],
   ['Nopparat Thara', { veg: 'Ao Nang Landmark Night Market' }],
-  ['4 Islands', { cash: 'National park fee, cash', note: 'Check out early and leave bags at Blue Tara (check-in 14:00). Tours often stop at Phra Nang Cave Beach, which is on Wed too.' }],
   ['Monkey Trail', { note: 'Ao Nang ↔ Pai Plong. Keep bags zipped (monkeys).' }],
   ['Ao Nang Night Market', { veg: 'Veg stalls at Landmark Night Market' }],
   ['Hong Island', { cash: '300 THB park fee', veg: 'Pack lunch from The Brightside Bistro' }],
-  ['Longtail to Railay', { cash: '~100–200 THB each way', note: 'First boats from Ao Nang beach ~08:00. Last boat back before dark.', place: 'Ao Nang longtail boat counter' }],
-  ['Rock climbing', { note: 'Half-day course while it is cool. Book in Railay/Tonsai the day before.', place: 'Tonsai Beach Krabi' }],
+  ['Longtail to Railay', { cash: '~100–200 THB each way', note: 'Day trip, no overnight. Boats leave Ao Nang beach once 8 people are aboard; go early.', place: 'Ao Nang longtail boat counter' }],
+  ['Rock climbing', { cash: '~1,000–1,500 THB each', note: 'Half-day beginner course in the cool morning (about 08:30–12:00). Book a day ahead (Basecamp Tonsai, Real Rocks, King Climbers).', place: 'Railay East climbing shops' }],
+  ['Longtail back', { note: 'Shared boats thin out around sunset. After dark it may be a private boat (pricier). Agree the return time with the boatman in the morning.', place: 'Railay West beach' }],
   ['Phra Nang Cave Beach', { note: 'Swim and lunch in the cliff shade at midday.' }],
   ['Railay Viewpoint', { note: 'Steep muddy rope scramble. Optional; proper shoes.' }],
   ['Railay West', { veg: 'Railay Walking Street Thai kitchens' }],
@@ -46,15 +57,13 @@ const DETAILS = [
   ['Loh Dalum', { veg: 'Papaya Restaurant (Ton Sai)' }],
   ['Sunrise tour', { cash: '400 THB Maya Bay park fee', place: 'Maya Bay Koh Phi Phi Leh', veg: 'Garlic 1992 (Ton Sai) after' }],
   ['Speedboat to Ao Nang', { note: '11:00 and 12:00 speedboats (~1 h). Book the day before.', place: 'Tonsai Pier Koh Phi Phi' }],
-  ['Emerald Pool', { cash: '200–400 THB park fees', note: '~1h15 each way from Ao Nang, so it is tight after the boat. Easy option: massage + farewell dinner in Ao Nang.', place: 'Emerald Pool Khlong Thom Krabi' }],
+  ['Emerald Pool', { cash: '200–400 THB park fees', note: '~1h15 each way from Ao Nang. Go early, before the tour buses (~10:00).', place: 'Emerald Pool Khlong Thom Krabi' }],
   ['Nomads night', { place: 'Nomads Ao Nang' }],
-  ['Din Daeng Doi', { note: 'Clashes with seeing Radhika off. Pick one, or move this to Tue 22.', veg: 'Din Daeng Doi summit cafe' }],
   ['Bamboo rafting', { note: 'Often sold as one tour with the ATV.' }],
   ['Nomads pool party', { place: 'Nomads Ao Nang' }],
   ['Nomads quiz', { place: 'Nomads Ao Nang' }],
   ['Black Crab Pier', { veg: 'Chalita Cafe (Krabi Town, AC)' }],
   ['Krabi Town', { veg: 'Somkid Vegetarian' }],
-  ['Ao Thalane', { note: 'Go at high tide. Ask the operator.' }],
   ['Kuan Nom Saow', { cash: 'Cash only', note: 'Restaurant and viewpoint close ~18:30. Pre-book a ride up the steep hill.' }],
   ['Thai massage', { note: 'Or a Southern Thai veg cooking class.' }],
   ['Leave for KBV', { note: '~40 min from Ao Nang. Check-in from 09:30.', place: 'Krabi International Airport' }],
@@ -62,10 +71,10 @@ const DETAILS = [
 ];
 
 const POOL = [
-  ['Tiger Cave Temple (1,260 steps)', { note: 'Moved out of Fri 11.', when: 'early' }],
-  ['Klong Root clear-water kayak', { note: 'Removed from Sat 12; Ao Thalane is the better kayak.' }],
-  ['Massage + farewell dinner in Ao Nang', { note: 'Easy swap for Emerald Pool on Fri 18.' }],
-  ['7 Islands sunset + plankton swim', { when: 'sunset' }],
+  ['Tiger Cave Temple (1,260 steps)', { note: 'Not doing it.', when: 'early' }],
+  ['Klong Root clear-water kayak', { note: '10 min from Din Daeng Doi if you want a second kayak.' }],
+  ['Massage + farewell dinner in Ao Nang', { note: 'Easy swap for the 7 Islands boat on Fri 18.' }],
+  ['4 Islands day tour', { note: 'Railay day + 7 Islands sunset cover Phra Nang, Chicken, Tup and Poda.' }],
   ['Koh Pu (Crab Island) village', {}],
   ['Bor Thor sea-cave kayak', {}],
   ['Ethical elephant sanctuary (no-touch)', { when: 'morning' }],
@@ -94,13 +103,16 @@ const TODOS = [
   ['kr-td-railay', 'Cancel the Railay Airbnb before Wed 16 Dec 14:00', '2026-12-16'],
   ['kr-td-mainland', 'Book the mainland stay for 21–24 Dec (3 nights)', '2026-12-10'],
   ['kr-td-hilink', 'Ask Holiday Inn to link both bookings (same room)', '2026-12-10'],
-  ['kr-td-cash', 'Withdraw THB for park fees (Dragon Crest 200, Hong 300, Maya 400, Emerald 200–400)', '2026-12-11'],
-  ['kr-td-emerald', 'Book a driver for Emerald Pool on Fri 18 (or swap for the easy option)', '2026-12-17']
+  ['kr-td-cash', 'Withdraw THB for fees (Din Daeng Doi 50, Dragon Crest 200, Hong 300, Maya 400, climbing ~1,500 each)', '2026-12-11'],
+  ['kr-td-emerald', 'Book the 7 Islands sunset + plankton tour for Fri 18 (pickup after the 12:00 speedboat)', '2026-12-17'],
+  ['kr-td-ddd', 'Book a 05:00 driver for Din Daeng Doi + Ao Thalane on Sat 12, and check the tide', '2026-12-11'],
+  ['kr-td-climb', 'Book a half-day rock climbing course in Railay for Wed 16 morning', '2026-12-15']
 ].map(([id, text, due]) => ({ id, text, due, done: false, doneBy: null, updatedAt: KRABI_SEED_TS }));
 
 export function createKrabi2026Trip() {
   const trip = createTripFromPlan(parsePlanText(KRABI_PLAN_TEXT, { refYmd: '2026-12-01' }), {
     id: 'krabi-2026',
+    seedVersion: KRABI_SEED_VERSION,
     name: 'Krabi & Koh Phi Phi',
     destination: 'Krabi, Thailand',
     mapArea: 'Krabi, Thailand',
