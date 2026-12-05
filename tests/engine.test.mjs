@@ -619,3 +619,58 @@ test('seed upgrade brings new must-try dishes to a live trip that lacks them', (
   const merged = E.mergeTrip(stored, up.trips[fresh.id]);
   assert.equal(merged.mustTry.length, fresh.mustTry.length);
 });
+
+test('retired trip ideas are dropped once, only when nobody edited them', async () => {
+  const { getSeedTrips } = await import("../public/data/seeds.mjs");
+  const seeds = getSeedTrips();
+  const idea = seeds.find((t) => t.tentative);
+  const ws = E.createWorkspace(seeds);
+  const { ws: up, changed } = E.upgradeSeedTrips(ws, seeds.filter((t) => t.id !== idea.id), NOW, [idea.id]);
+  assert.ok(changed);
+  assert.ok(!up.trips[idea.id]);
+  assert.ok(up.deletedTripIds.includes(idea.id));
+  // an edited idea is kept
+  const edited = structuredClone(ws);
+  const sid = Object.keys(edited.trips[idea.id].stops)[0];
+  edited.trips[idea.id].stops[sid].updatedBy = 'Radhika';
+  assert.ok(E.upgradeSeedTrips(edited, seeds, NOW, [idea.id]).ws.trips[idea.id]);
+});
+
+test('a refined trip idea (higher seedVersion) brings its new name, dates and plan', async () => {
+  const { getSeedTrips } = await import('../public/data/seeds.mjs');
+  const seeds = getSeedTrips();
+  const idea = seeds.find((t) => t.tentative);
+  const ws = E.createWorkspace(seeds);
+  const refined = { ...structuredClone(idea), seedVersion: (idea.seedVersion || 1) + 1, name: 'Refined idea', startDate: E.addDays(idea.startDate, 30), endDate: E.addDays(idea.endDate, 30), stops: {} };
+  const sid = Object.keys(idea.stops).find((k) => idea.stops[k].day);
+  refined.stops[`${idea.id}-new`] = { ...idea.stops[sid], id: `${idea.id}-new`, title: 'New stop' };
+  const { ws: up } = E.upgradeSeedTrips(ws, seeds.map((t) => (t.id === idea.id ? refined : t)), NOW);
+  const t = up.trips[idea.id];
+  assert.equal(t.name, 'Refined idea');
+  assert.equal(t.startDate, refined.startDate);
+  assert.deepEqual(Object.keys(t.stops), [`${idea.id}-new`]);
+  assert.ok(t.deletedStopIds.includes(sid), 'old stops tombstoned so phones drop them');
+  // a phone still holding the old copy converges on the refined one
+  const merged = E.mergeTrip(ws.trips[idea.id], t);
+  assert.equal(merged.name, 'Refined idea');
+  assert.ok(!merged.stops[sid]);
+});
+
+test('a phone can push just the trips it changed; an empty catch-up push writes nothing', async () => {
+  const kv = memKv();
+  let puts = 0;
+  const put = kv.put.bind(kv);
+  kv.put = async (k, v) => { puts++; return put(k, v); };
+  const env = { TRAVEL_OS_KV: kv };
+  const first = await (await syncGet({ env })).json();
+  const krabi = E.updateStop(first.workspace.trips['krabi-2026'], 'kr-d1-1', { note: 'partial push' }, 'Radhika', NOW + 1000);
+  const partial = { ...first.workspace, trips: { 'krabi-2026': krabi } };
+  const before = puts;
+  const res = await (await syncPost({ env, request: new Request('http://x/api/sync', { method: 'POST', body: JSON.stringify({ workspace: partial }) }) })).json();
+  assert.ok(res.ok);
+  assert.equal(res.workspace.trips['krabi-2026'].stops['kr-d1-1'].note, 'partial push');
+  assert.equal(Object.keys(res.workspace.trips).length, Object.keys(first.workspace.trips).length, 'other trips untouched');
+  assert.equal(puts, before + 1);
+  await syncPost({ env, request: new Request('http://x/api/sync', { method: 'POST', body: JSON.stringify({ workspace: res.workspace }) }) });
+  assert.equal(puts, before + 1, 'no KV write when nothing changed');
+});

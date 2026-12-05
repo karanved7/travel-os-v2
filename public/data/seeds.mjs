@@ -4,7 +4,7 @@ import { createTripFromPlan, parsePlanText, tzForFlag } from '../lib/engine.mjs'
 import { createKrabi2026Trip } from './krabi-2026.mjs';
 import { createBaku2027Trip } from './baku-2027.mjs';
 import { createAntalya2027Trip } from './antalya-2027.mjs';
-import { draftTrips } from './drafts/index.mjs';
+import { draftTrips, retiredDraftIds } from './drafts/index.mjs';
 
 const DRAFT_SEED_TS = 1796083200000; // 1 Dec 2026, in the past so phone and server seeds agree
 
@@ -20,7 +20,7 @@ export function draftToTrip(d) {
     currency: d.currency || '',
     travelers: d.travelers,
     heatBreak: hot,
-    seedVersion: 1
+    seedVersion: d.seedVersion || 1
   }, 'seed', DRAFT_SEED_TS, { idFor: (day, n) => `${d.id}-d${day}-${n}` });
   trip.tentative = true;
   trip.draft = {
@@ -39,6 +39,10 @@ export function draftToTrip(d) {
   return trip;
 }
 
+/** Seed trip ids that were retired (merged into another idea or dropped). */
+export const retiredSeedIds = [...(retiredDraftIds || [])];
+
 export function getSeedTrips() {
-  return [createKrabi2026Trip(), createBaku2027Trip(), createAntalya2027Trip(), ...draftTrips.map(draftToTrip)];
+  const retired = new Set(retiredSeedIds);
+  return [createKrabi2026Trip(), createBaku2027Trip(), createAntalya2027Trip(), ...draftTrips.filter((d) => !retired.has(d.id)).map(draftToTrip)];
 }

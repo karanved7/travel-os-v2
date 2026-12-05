@@ -7,7 +7,7 @@ export const KRABI_SEED_TS = 1796083200000;
 
 // Bump when the plan below changes: the server then refreshes the live copy once
 // (stops and bookings nobody has edited by hand), so phones pick up the new plan.
-export const KRABI_SEED_VERSION = 6;
+export const KRABI_SEED_VERSION = 7;
 
 export const KRABI_PLAN_TEXT = `# Krabi & Koh Phi Phi
 Fri, 11 Dec 2026 (Holiday Inn Ao Nang): KBV arrival (11:00) → Check in, nap & pool (afternoon) → Monkey Trail (16:30) → Ao Nang Beach (sunset) → Ao Nang Night Market (night)
@@ -174,18 +174,65 @@ const scoreFor = (title) => {
 
 // Must-try veg dishes (Thai "jay" = no meat, fish sauce or oyster sauce). Shown one or two a day.
 const MUST_TRY = [
-  { dish: 'Massaman curry with tofu', where: 'Kodam Kitchen, Govinda\'s', tip: 'Southern Thai, mild and nutty. Ask "jay".' },
-  { dish: 'Khao Soi (vegan)', where: 'PLANT-ERIAN', tip: 'Northern coconut curry noodles with crispy noodles on top.' },
-  { dish: 'Tom Kha Hed', where: 'The Hilltop, most Thai kitchens', tip: 'Coconut-galangal mushroom soup. Say "mai sai nam pla" (no fish sauce).' },
-  { dish: 'Pak Liang Pad Kai', where: 'Kodam Kitchen', tip: 'Southern baegu leaves with egg; ask for mushroom sauce, no oyster sauce.' },
-  { dish: 'Som Tum Jay', where: 'Night markets', tip: 'Papaya salad without fish sauce or dried shrimp. Say "phet nit noi" for mild.' },
-  { dish: 'Pak Boong Fai Daeng', where: 'Hello Blue Monkey', tip: 'Flash-fried morning glory. Ask for soy instead of oyster sauce.' },
-  { dish: 'Mango sticky rice', where: 'Everywhere, best at night markets', tip: 'Khao Niao Mamuang. Season is short in Dec, so grab it when you see ripe mangoes.' },
-  { dish: 'Roti Kluay (banana roti)', where: 'Ao Nang night market carts', tip: 'Fried roti with banana and condensed milk.' },
-  { dish: 'Kanom Krok', where: 'Landmark Night Market', tip: 'Little coconut pancakes from a dimpled pan.' },
-  { dish: 'Pineapple fried rice', where: 'Beach restaurants, Railay', tip: 'Served in the pineapple. Ask "jay" and no shrimp.' },
-  { dish: 'Pad Thai Jay', where: 'The Last Fisherman, street stalls', tip: 'Ask for extra tofu and no fish sauce.' },
-  { dish: 'Fresh young coconut', where: 'Any beach', tip: 'After the hike or the dives.' }
+  { dish: 'Massaman curry with tofu', at: ['kodam', 'govinda'], where: 'Kodam Kitchen, Govinda\'s', tip: 'Southern Thai, mild and nutty. Ask "jay".' },
+  { dish: 'Khao Soi (vegan)', at: ['plant-erian'], where: 'PLANT-ERIAN', tip: 'Northern coconut curry noodles with crispy noodles on top.' },
+  { dish: 'Tom Kha Hed', at: ['hilltop'], where: 'The Hilltop, most Thai kitchens', tip: 'Coconut-galangal mushroom soup. Say "mai sai nam pla" (no fish sauce).' },
+  { dish: 'Pak Liang Pad Kai', at: ['kodam'], where: 'Kodam Kitchen', tip: 'Southern baegu leaves with egg; ask for mushroom sauce, no oyster sauce.' },
+  { dish: 'Som Tum Jay', at: ['night market', 'walking street'], where: 'Night markets', tip: 'Papaya salad without fish sauce or dried shrimp. Say "phet nit noi" for mild.' },
+  { dish: 'Pak Boong Fai Daeng', at: ['blue monkey'], where: 'Hello Blue Monkey', tip: 'Flash-fried morning glory. Ask for soy instead of oyster sauce.' },
+  { dish: 'Mango sticky rice', at: ['night market', 'walking street'], where: 'Everywhere, best at night markets', tip: 'Khao Niao Mamuang. Season is short in Dec, so grab it when you see ripe mangoes.' },
+  { dish: 'Roti Kluay (banana roti)', at: ['ao nang night market'], where: 'Ao Nang night market carts', tip: 'Fried roti with banana and condensed milk.' },
+  { dish: 'Kanom Krok', at: ['landmark', 'krabi town'], where: 'Landmark Night Market', tip: 'Little coconut pancakes from a dimpled pan.' },
+  { dish: 'Pineapple fried rice', at: ['railay west', 'phra nang'], where: 'Beach restaurants, Railay', tip: 'Served in the pineapple. Ask "jay" and no shrimp.' },
+  { dish: 'Pad Thai Jay', at: ['last fisherman', 'phi phi viewpoints', 'loh dalum'], where: 'The Last Fisherman, street stalls', tip: 'Ask for extra tofu and no fish sauce.' },
+  { dish: 'Fresh young coconut', at: ['dragon crest', 'scuba day 2', 'hong island', '4 islands'], where: 'Any beach', tip: 'After the hike or the dives.' }
+];
+
+// Realistic per-person prices in THB (Dec 2026), from operator listings and traveller reports.
+// pricePP = activity incl. park fees; fbPP = extra food & drink that stop brings; lunchIn = lunch is included.
+const PRICES = [
+  ['Din Daeng Doi', { pricePP: 50 }], ['Ao Thalane', { pricePP: 400 }], ['Scuba day 1', { pricePP: 0 }],
+  ['Scuba day 2', { pricePP: 4500, lunchIn: true }], ['Scuba day 3', { pricePP: 3500, lunchIn: true }],
+  ['Dragon Crest', { pricePP: 200 }], ['Check in & massage', { pricePP: 500 }], ['Reeve Beach Club', { fbPP: 1000 }],
+  ['Rock climbing', { pricePP: 1500 }], ['Hong Island', { pricePP: 1800, lunchIn: true }],
+  ['Phi Phi Viewpoints', { pricePP: 50 }], ['Sunrise tour', { pricePP: 1900 }], ['4 Islands', { pricePP: 1200 }],
+  ['Bamboo rafting', { pricePP: 2000 }], ['Nomads pool party', { fbPP: 800 }], ['Nomads quiz & Muay Thai', { pricePP: 1200 }],
+  ['Black Crab Pier', { pricePP: 400 }], ['Emerald Pool', { pricePP: 600 }], ['Thai massage or cooking', { pricePP: 1200 }],
+  ['7 Islands', { pricePP: 1900, lunchIn: true }], ['Klong Root', { pricePP: 800 }], ['Ethical elephant', { pricePP: 2500 }],
+  ['Koh Pu', { pricePP: 300 }], ['Bor Thor', { pricePP: 1200 }], ['Massage + farewell', { pricePP: 500, fbPP: 600 }],
+  ['Tiger Cave', { pricePP: 0 }]
+];
+// Local transport for the whole group per day, THB (taxis, longtails, ferries not yet paid).
+const DAY_TRANSPORT = { 1: 100, 2: 1500, 3: 200, 4: 1500, 5: 700, 6: 200, 7: 1800, 8: 1600, 9: 700, 10: 600, 11: 800, 12: 1500, 13: 300, 14: 600 };
+
+// What travellers on forums and guides say that changes what you do. src = where it comes from.
+const INTEL = [
+  ['Din Daeng Doi', [
+    { tip: 'Book the taxi the day before: about 800–1,000 THB return with 1–2 h waiting. Bring a torch for the dark walk up.', src: 'https://thebackpackingfamily.com/the-best-place-to-see-the-sunrise-in-krabi-guide', key: true }
+  ]],
+  ['Dragon Crest', [
+    { tip: 'Entry closes 14:00. 3.7 km one way, 3–5 h return, no water on the trail: carry 1.5–2 L each. Grippy closed shoes, not sandals.', src: 'https://www.nomadotravel.app/en/attractions/dragon-crest-mountain', key: true },
+    { tip: 'Be on the summit before 10:30 for clear views and less heat.', src: 'https://www.nomadotravel.app/en/attractions/dragon-crest-mountain' }
+  ]],
+  ['Longtail to Railay', [
+    { tip: '100 THB each way, cash only. Boats leave when 8 people are on, or pay 800 THB for the boat. After 18:00 it is 150 THB.', src: 'https://shippedaway.com/getting-to-railay-beach-thailand/', key: true },
+    { tip: 'Wet landing at low tide: wear sandals, carry the climbing shoes. Buy the return ticket at Railay West.', src: 'https://shippedaway.com/getting-to-railay-beach-thailand/' }
+  ]],
+  ['Railay Viewpoint', [
+    { tip: 'The top is a near-vertical rock wall with old, frayed ropes and thick mud. Do it in the morning while it is dry, wear grippy shoes, and skip the lagoon descent if it has rained.', src: 'https://www.journeyera.com/railay-viewpoint-hike/', key: true }
+  ]],
+  ['Hong Island', [
+    { tip: '300 THB park fee in cash, not in the tour price. Ask the operator for a vegan lunch box when booking. Early-bird tours beat the crowds at the lagoon.', src: 'https://happytovisit.com/hong-islands-one-day-tour-from-krabi/', key: true }
+  ]],
+  ['Sunrise tour', [
+    { tip: 'Maya Bay: about 400 THB, no swimming in the bay, roughly an hour per group. Leaving Phi Phi before 08:00 beats the mainland boats that arrive 10:00–11:30.', src: 'https://www.nomadotravel.app/en/attractions/maya-bay-krabi', key: true }
+  ]],
+  ['Emerald Pool', [
+    { tip: 'About 400 THB entry. Taxi is ~2,500 THB return, so a shared tour or scooter is cheaper solo. Go early, before tour buses. No swimming in the Blue Pool.', src: 'https://thailandmagazine.com/krabi/see-do/emerald-pool/', key: true }
+  ]],
+  ['4 Islands', [
+    { tip: 'Park fee (~400 THB) is often not in the ticket: check when booking and carry cash. Bring a dry bag for the wet boat landings.', src: 'https://www.klook.com/activity/1433-4-islands-day-tour-krabi/' }
+  ]]
 ];
 
 const BARS = [
@@ -199,7 +246,7 @@ const BARS = [
 ];
 
 const POOL = [
-  ['Tiger Cave Temple (1,260 steps)', { note: 'Not doing it.', when: 'early' }],
+  ['Tiger Cave Temple (1,260 steps)', { note: 'Not doing it.', when: 'early', notWanted: true }],
   ['Klong Root clear-water kayak', { note: '10 min from Din Daeng Doi if you want a second kayak.' }],
   ['Massage + farewell dinner in Ao Nang', { note: 'Easy swap for the 4 Islands boat on Fri 18.' }],
   ['7 Islands sunset + plankton swim', { when: 'sunset', note: 'The 4 Islands stops plus sunset BBQ and a night swim with glowing plankton. Half day (~14:00–20:00), not a full day.' }],
@@ -273,12 +320,22 @@ export function createKrabi2026Trip() {
     const hit = DETAILS.find(([prefix]) => s.title.toLowerCase().startsWith(prefix.toLowerCase()));
     if (hit) Object.assign(s, hit[1]);
   }
+  for (const s of Object.values(trip.stops)) {
+    const low = s.title.toLowerCase();
+    const price = PRICES.find(([prefix]) => low.startsWith(prefix.toLowerCase()));
+    if (price) Object.assign(s, price[1]);
+  }
+  for (const [d, thb] of Object.entries(DAY_TRANSPORT)) if (trip.days[d]) trip.days[d].transportEst = thb;
   POOL.forEach(([title, extra], i) => {
     const id = `kr-pool-${i + 1}`;
     trip.stops[id] = { id, title, day: null, order: i + 1, time: '', when: '', note: '', cash: '', place: '', veg: '', done: false, doneBy: null, ...extra, updatedAt: KRABI_SEED_TS, updatedBy: 'seed' };
   });
 
   for (const s of Object.values(trip.stops)) {
+    const low = s.title.toLowerCase();
+    if (s.day == null) { const price = PRICES.find(([prefix]) => low.startsWith(prefix.toLowerCase())); if (price) Object.assign(s, price[1]); }
+    const intel = INTEL.find(([prefix]) => low.startsWith(prefix.toLowerCase()));
+    if (intel) s.intel = intel[1];
     const sc = scoreFor(s.title);
     if (sc) s.score = sc;
     const z = zoneFor(s.title);

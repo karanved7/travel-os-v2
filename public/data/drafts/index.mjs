@@ -10,3 +10,6 @@ import { bucketListTrips } from './bucket-list.mjs';
 // Priority trips first, then bucket-list drafts (tier: 'bucket-list'), all sorted by start date.
 export const draftTrips = [portoAzores2027, croatia2027, philippines2028, ...bucketListTrips]
   .sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
+
+// Draft ids that were merged into others or dropped. The server removes a stored copy once if nobody edited it.
+export const retiredDraftIds = [];
