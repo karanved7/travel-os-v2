@@ -1,12 +1,12 @@
 {
-  "name": "Travel OS — Krabi & Multi-Trip Planner",
+  "name": "Travel OS",
   "short_name": "Travel OS",
-  "description": "Offline-first two-phone synced travel itinerary, activity swapper, vegetarian field guide & self-evolving Travel OS.",
+  "description": "Your trip plan, stays, packing and on-the-ground kit, synced live between two phones and working offline.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#f6f7f5",
-  "theme_color": "#0d6e6e",
+  "background_color": "#f6f7f9",
+  "theme_color": "#f6f7f9",
   "icons": [
     {
       "src": "/icons/icon-192.svg",

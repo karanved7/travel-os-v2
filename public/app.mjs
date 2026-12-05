@@ -1,2843 +1,1216 @@
-import {
-  WINDOWS,
-  WINDOW_META,
-  createWorkspaceDefaults,
-  swapTripSlots,
-  toggleSlotDone,
-  setSlotFeedback,
-  updateSlotNotes,
-  addCustomSlot,
-  upsertBooking,
-  mergeWorkspaceState,
-  computeTravelDna,
-  buildPhoneAiPrompt,
-  parseAiImportPayload,
-  applyAiPatchToTrip,
-  hydrateTripFromCompactSchema,
-  exportTripToCsv,
-  normalizeSlotWindow,
-  maskWorkspaceForPin,
-  mergeLockedRemoteState,
-  upgradeWorkspaceSchema,
-  createDefaultConnectorPermissions,
-  createDefaultConnectedFeed,
-  toggleCorePackingItem,
-  addCorePackingItem,
-  deleteCorePackingItem,
-  resetCorePackingTicks,
-  toggleTripExtraPacking,
-  addTripExtraPacking,
-  toggleTripTodo,
-  addTripTodo,
-  deleteTripTodo,
-  updateSlotInline,
-  getSmartSuggestionsForSlot,
-  applySmartSuggestion,
-  parseBookingConfirmationText,
-  exportTripToIcs,
-  isExtraPacked
-} from '/lib/engine.mjs';
+import * as E from '/lib/engine.mjs';
 import { createKrabi2026Trip } from '/data/krabi-2026.mjs';
 import { createBaku2027Trip } from '/data/baku-2027.mjs';
 import { createAntalya2027Trip } from '/data/antalya-2027.mjs';
 
-function getSeedTrips() {
-  return [createKrabi2026Trip(), createBaku2027Trip(), createAntalya2027Trip()];
-}
+const seedTrips = () => [createKrabi2026Trip(), createBaku2027Trip(), createAntalya2027Trip()];
 
-const STORAGE_KEY = 'travel_os_workspace_v2';
-const PREFS_KEY = 'travel_os_prefs_v2';
+const LS = { ws: 'travel_os_ws_v4', prefs: 'travel_os_prefs_v4', dirty: 'travel_os_dirty_v4', rev: 'travel_os_rev_v4', synced: 'travel_os_synced_v4' };
+const POLL_MS = 2000;
 
-const DEFAULT_PREFS = {
-  actor: 'Karan',
-  theme: 'light',
-  pin: '',
-  activeTab: 'board',
-  boardMode: 'matrix',
-  phaseFilter: 'ALL',
-  poolPrioFilter: 'ALL',
-  showRoutes: true,
-  hideDone: false,
-  simDay: 'live',
-  aiPreset: 'rain_heat',
-  aiDayNum: 1,
-  aiNewDest: 'Bali, Indonesia',
-  aiNewDays: 7,
-  chefMode: 'jay',
-  rates: { thbPerAed: 9.35, inrPer100Thb: 248 }
+// ------------------------------------------------------------------ state
+const defaultPrefs = { who: 'Karan', tripId: 'krabi-2026', tab: 'plan', theme: 'auto', packSeg: 'todo', chef: '', openPast: {}, openCats: {}, poolOpen: true };
+let prefs = load(LS.prefs, defaultPrefs);
+prefs = { ...defaultPrefs, ...prefs };
+let ws = E.ensureWorkspace(load(LS.ws, null), seedTrips());
+let rev = Number(localStorage.getItem(LS.rev) || 0);
+let dirtyGen = Number(localStorage.getItem(LS.dirty) || 0);
+const ui = {
+  sync: navigator.onLine ? 'busy' : 'off',
+  lastSyncAt: Number(localStorage.getItem(LS.synced) || 0),
+  inFlight: false,
+  drag: null,
+  needsRender: false,
+  addingDay: null,
+  sheet: null,
+  importDraft: null,
+  drafts: []
 };
+const simToday = new URLSearchParams(location.search).get('today');
 
-let prefs = loadPrefs();
-let workspace = loadWorkspace();
-let uiState = {
-  locked: !prefs.pin,
-  syncStatus: navigator.onLine ? 'syncing' : 'offline',
-  pendingSync: false,
-  swapSource: null, // { type: 'day', day, window, slotId } | { type: 'pool', slotId }
-  moveVegWithSwap: true,
-  collapsedDays: new Set(),
-  pendingAiPreview: null,
-  lastCompiledPrompt: ''
-};
-
-// ---------------- Storage & Initialization ----------------
-function loadPrefs() {
+function load(key, fallback) {
   try {
-    const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return structuredClone(DEFAULT_PREFS);
-    const parsed = JSON.parse(raw);
-    return {
-      ...structuredClone(DEFAULT_PREFS),
-      ...parsed,
-      rates: { ...DEFAULT_PREFS.rates, ...(parsed.rates || {}) }
-    };
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : structuredClone(fallback);
   } catch {
-    return structuredClone(DEFAULT_PREFS);
+    return structuredClone(fallback);
   }
 }
-
+function save() {
+  try {
+    localStorage.setItem(LS.ws, JSON.stringify(ws));
+    localStorage.setItem(LS.dirty, String(dirtyGen));
+    localStorage.setItem(LS.rev, String(rev));
+  } catch {}
+}
 function savePrefs() {
-  try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-  } catch {}
+  try { localStorage.setItem(LS.prefs, JSON.stringify(prefs)); } catch {}
 }
 
-function loadWorkspace() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.trips && Object.keys(parsed.trips).length) {
-        return upgradeWorkspaceSchema(parsed, getSeedTrips());
-      }
-    }
-  } catch {}
-  return upgradeWorkspaceSchema(createWorkspaceDefaults(getSeedTrips(), '1224'), getSeedTrips());
+function trip() {
+  return ws.trips[prefs.tripId] || Object.values(ws.trips)[0];
 }
-
-function saveWorkspaceLocal() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
-  } catch {}
+function today(t = trip()) {
+  const now = E.nowInZone(t?.timezone || 'UTC');
+  if (simToday && /^\d{4}-\d{2}-\d{2}$/.test(simToday)) return { ...now, ymd: simToday };
+  return now;
 }
+const who = () => prefs.who;
 
-function getRawActiveTrip() {
-  return workspace.trips[workspace.activeTripId] || Object.values(workspace.trips)[0];
+// ------------------------------------------------------------------ helpers
+const $ = (sel, root = document) => root.querySelector(sel);
+function esc(s = '') {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-
-function getActiveTrip() {
-  const rawTrip = getRawActiveTrip();
-  if (uiState.locked) {
-    const masked = maskWorkspaceForPin({ passcode: workspace.passcode || '1224', trips: { [rawTrip.id]: rawTrip } }, '');
-    return masked.workspace.trips[rawTrip.id];
-  }
-  return rawTrip;
-}
-
-// ---------------- Helpers ----------------
-function esc(str = '') {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function mapsUrl(query = '') {
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
-}
-
-function prioClass(priority = '') {
-  if (priority.includes('MUST')) return 'prio-must';
-  if (priority.includes('HIGH')) return 'prio-high';
-  if (priority.includes('NICE')) return 'prio-nice';
-  return 'prio-opt';
-}
-
-function showToast(msg) {
-  const area = document.getElementById('toast-area');
-  if (!area) return;
-  const el = document.createElement('div');
-  el.className = 'toast';
+let toastTimer = null;
+function toast(msg) {
+  const el = $('#toast');
   el.textContent = msg;
-  area.appendChild(el);
-  setTimeout(() => {
-    el.remove();
-  }, 2600);
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2400);
 }
-
-async function copyText(text, label = 'Copied!') {
+async function copy(text, label = 'Copied') {
   try {
     await navigator.clipboard.writeText(text);
-    showToast(label);
-    return true;
   } catch {
-    // Fallback textarea copy
     const ta = document.createElement('textarea');
     ta.value = text;
     ta.style.position = 'fixed';
     ta.style.opacity = '0';
     document.body.appendChild(ta);
     ta.select();
-    try {
-      document.execCommand('copy');
-      showToast(label);
-      return true;
-    } catch {
-      showToast('Copy failed — long press text to copy.');
-      return false;
-    } finally {
-      ta.remove();
-    }
+    try { document.execCommand('copy'); } catch {}
+    ta.remove();
   }
+  toast(label);
 }
-
-// ---------------- Cloud Sync Engine (Workers KV + Offline Queue) ----------------
-let syncTimer = null;
-let pollTimer = null;
-
-function updateSyncPill() {
-  const dot = document.getElementById('sync-dot');
-  const lbl = document.getElementById('sync-label');
-  if (!dot || !lbl) return;
-
-  dot.classList.remove('is-offline', 'is-syncing');
-  if (uiState.syncStatus === 'offline') {
-    dot.classList.add('is-offline');
-    lbl.textContent = uiState.pendingSync ? 'Offline · Q' : 'Offline';
-  } else if (uiState.syncStatus === 'syncing') {
-    dot.classList.add('is-syncing');
-    lbl.textContent = 'Syncing…';
-  } else if (uiState.locked) {
-    lbl.textContent = `🔒 r${workspace.revision || 1}`;
-  } else {
-    lbl.textContent = `Live r${workspace.revision || 1}`;
-  }
+function fmtDeadline(iso) {
+  if (!iso) return '';
+  const [d, t] = String(iso).split('T');
+  return `${E.formatYmd(d)}${t ? ` ${t.slice(0, 5)}` : ''}`;
 }
-
-async function pullRemoteWorkspace() {
-  let data = null;
-  try {
-    const headers = {};
-    let url = '/api/sync';
-    if (prefs.pin) {
-      headers['x-travel-pin'] = prefs.pin;
-      url = `/api/sync?pin=${encodeURIComponent(prefs.pin)}`;
-    }
-    const res = await fetch(url, { headers, cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    data = await res.json();
-  } catch (err) {
-    console.warn('[TravelOS] pullRemoteWorkspace failed:', err?.message || err);
-    uiState.syncStatus = 'offline';
-    updateSyncPill();
-    return;
-  }
-
-  if (data?.ok && data.workspace) {
-    uiState.locked = Boolean(data.locked);
-    const localRev = workspace.revision || 1;
-    const hadPending = uiState.pendingSync;
-    if (data.locked) {
-      workspace = mergeLockedRemoteState(workspace, data.workspace);
-    } else {
-      workspace = mergeWorkspaceState(data.workspace, hadPending ? workspace : null);
-    }
-    workspace = upgradeWorkspaceSchema(workspace, getSeedTrips());
-    workspace.revision = data.revision || localRev;
-    saveWorkspaceLocal();
-    uiState.syncStatus = 'live';
-    updateSyncPill();
-    renderAll();
-    if (hadPending && !uiState.locked) {
-      pushWorkspaceNow();
-    }
-  }
+function daysUntil(iso) {
+  if (!iso) return null;
+  return E.diffDays(today().ymd, String(iso).slice(0, 10));
 }
-
-async function pushWorkspaceNow(explicitPayload = null) {
-  saveWorkspaceLocal();
-  if (!prefs.pin) {
-    uiState.pendingSync = true;
-    uiState.syncStatus = uiState.locked ? 'live' : 'offline';
-    updateSyncPill();
-    return;
-  }
-  uiState.syncStatus = 'syncing';
-  updateSyncPill();
-
-  let res;
-  let data;
-  try {
-    const payload = { ...(explicitPayload || { workspace }), pin: prefs.pin };
-    res = await fetch(`/api/sync?pin=${encodeURIComponent(prefs.pin)}`, {
-      method: 'POST',
-      cache: 'no-store',
-      headers: {
-        'content-type': 'application/json',
-        'x-travel-pin': prefs.pin
-      },
-      body: JSON.stringify(payload)
-    });
-    if (res.status === 401) {
-      uiState.locked = true;
-      uiState.syncStatus = 'live';
-      updateSyncPill();
-      showToast('Enter Trip PIN (default 1224) in Bookings to sync edits to both phones.');
-      return;
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    data = await res.json();
-  } catch (err) {
-    console.warn('[TravelOS] pushWorkspaceNow failed:', err?.message || err);
-    uiState.pendingSync = true;
-    uiState.syncStatus = 'offline';
-    updateSyncPill();
-    return;
-  }
-
-  if (data?.ok && data.workspace) {
-    const activeId = workspace.activeTripId;
-    workspace = data.workspace;
-    if (workspace.trips[activeId]) workspace.activeTripId = activeId;
-    uiState.locked = false;
-    uiState.pendingSync = false;
-    uiState.syncStatus = 'live';
-    saveWorkspaceLocal();
-    updateSyncPill();
-    renderAll();
-  }
+function relDays(n) {
+  if (n == null) return '';
+  if (n < 0) return `${-n} day${n === -1 ? '' : 's'} ago`;
+  if (n === 0) return 'today';
+  if (n === 1) return 'tomorrow';
+  return `in ${n} days`;
 }
-
-function schedulePush() {
-  saveWorkspaceLocal();
-  uiState.pendingSync = true;
-  clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => {
-    pushWorkspaceNow();
-  }, 240);
+function tripDates(t) {
+  if (!t?.startDate) return '';
+  const a = E.formatYmd(t.startDate, { weekday: false });
+  const b = E.formatYmd(t.endDate, { weekday: false, year: true });
+  return `${a} – ${b}`;
 }
+const icon = {
+  check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  handle: '<svg viewBox="0 0 16 16"><circle cx="5" cy="3" r="1.4"/><circle cx="11" cy="3" r="1.4"/><circle cx="5" cy="8" r="1.4"/><circle cx="11" cy="8" r="1.4"/><circle cx="5" cy="13" r="1.4"/><circle cx="11" cy="13" r="1.4"/></svg>',
+  route: '<svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8 18h7a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h7"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  map: '<svg viewBox="0 0 24 24"><path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>'
+};
 
-function startLivePolling() {
-  clearInterval(pollTimer);
-  pollTimer = setInterval(async () => {
-    if (document.hidden) return;
-    if (uiState.pendingSync && prefs.pin) {
-      await pushWorkspaceNow();
-      return;
-    }
-    try {
-      const headers = prefs.pin ? { 'x-travel-pin': prefs.pin } : {};
-      const pinQs = prefs.pin ? `&pin=${encodeURIComponent(prefs.pin)}` : '';
-      const res = await fetch(`/api/events?sinceRev=${workspace.revision || 0}${pinQs}`, { headers, cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.ok && data.changed && data.workspace) {
-        const curActive = workspace.activeTripId;
-        uiState.locked = Boolean(data.locked);
-        if (data.locked) {
-          workspace = mergeLockedRemoteState(workspace, data.workspace);
-        } else {
-          workspace = mergeWorkspaceState(data.workspace, null);
-        }
-        workspace.revision = data.revision;
-        if (workspace.trips[curActive]) workspace.activeTripId = curActive;
-        saveWorkspaceLocal();
-        uiState.syncStatus = 'live';
-        updateSyncPill();
-        renderAll();
-      } else if (data.ok) {
-        uiState.syncStatus = 'live';
-        updateSyncPill();
-      }
-    } catch (err) {
-      console.warn('[TravelOS] poll failed:', err?.message || err);
-      uiState.syncStatus = 'offline';
-      updateSyncPill();
-    }
-  }, 2000);
+// ------------------------------------------------------------------ commits & sync
+function commitTrip(next, msg) {
+  if (!next || next === trip()) return;
+  ws.trips[next.id] = next;
+  markDirty();
+  if (msg) toast(msg);
 }
-
-function mutateActiveTrip(updater) {
-  const trip = getRawActiveTrip();
-  const nextTrip = updater(trip);
-  workspace.trips[nextTrip.id] = nextTrip;
-  renderAll();
+function commitWs(next, msg) {
+  if (!next || next === ws) return;
+  ws = next;
+  markDirty();
+  if (msg) toast(msg);
+}
+function markDirty() {
+  dirtyGen++;
+  save();
+  render();
   schedulePush();
-  if (uiState.locked && !uiState.remindedPin) {
-    uiState.remindedPin = true;
-    showToast('Saved locally! Enter Trip PIN (1224) in Bookings to sync with Radhika.');
-  }
 }
 
-// ---------------- Destination Clock & Now / Next Strip ----------------
-function getDestinationTimeParts(trip) {
-  const now = new Date();
-  let formattedTime = now.toTimeString().slice(0, 5);
-  let ymd = now.toISOString().slice(0, 10);
-  let tzShort = trip.timezone === 'Asia/Bangkok' ? 'ICT UTC+7' : trip.timezone || 'LOCAL';
+let pushTimer = null;
+function schedulePush(delay = 400) {
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(push, delay);
+}
+
+function adoptRemote(remote, remoteRev) {
+  const merged = E.mergeWorkspace(remote, ws);
+  const needsPush = E.workspaceDigest(merged) !== E.workspaceDigest(remote);
+  ws = E.ensureWorkspace(merged, []);
+  rev = remoteRev || rev;
+  ui.lastSyncAt = Date.now();
+  localStorage.setItem(LS.synced, String(ui.lastSyncAt));
+  if (needsPush && !dirtyGen) dirtyGen = 1;
+  save();
+  return needsPush;
+}
+
+async function push() {
+  if (ui.inFlight) { schedulePush(600); return; }
+  if (!dirtyGen) return;
+  ui.inFlight = true;
+  const sentGen = dirtyGen;
+  ui.sync = 'busy';
+  renderSync();
   try {
-    const fmt = new Intl.DateTimeFormat('en-GB', {
-      timeZone: trip.timezone || 'UTC',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false
-    });
-    const parts = Object.fromEntries(fmt.formatToParts(now).map((p) => [p.type, p.value]));
-    formattedTime = `${parts.hour}:${parts.minute}`;
-    ymd = `${parts.year}-${parts.month}-${parts.day}`;
-  } catch {}
-  return { formattedTime, ymd, tzShort };
-}
-
-function renderNowStrip() {
-  const trip = getActiveTrip();
-  const { formattedTime, ymd, tzShort } = getDestinationTimeParts(trip);
-  document.getElementById('now-clock').textContent = formattedTime;
-  document.getElementById('now-tz-label').textContent = tzShort;
-
-  const dayNums = Object.keys(trip.daySchedule || {}).map(Number).sort((a, b) => a - b);
-  const simSelect = document.getElementById('select-sim-day');
-  if (simSelect) {
-    const prevVal = String(prefs.simDay);
-    simSelect.innerHTML = `<option value="live">Live Date</option>` +
-      dayNums.map((d) => `<option value="${d}">Sim Day ${d}</option>`).join('');
-    simSelect.value = dayNums.includes(Number(prevVal)) ? prevVal : 'live';
-  }
-
-  let activeDayNum = null;
-  if (prefs.simDay !== 'live' && trip.daySchedule?.[Number(prefs.simDay)]) {
-    activeDayNum = Number(prefs.simDay);
-  } else if (trip.startDate && trip.endDate && ymd >= trip.startDate && ymd <= trip.endDate) {
-    const startMs = Date.parse(`${trip.startDate}T00:00:00Z`);
-    const curMs = Date.parse(`${ymd}T00:00:00Z`);
-    activeDayNum = Math.floor((curMs - startMs) / 86400000) + 1;
-  }
-
-  const headlineEl = document.getElementById('now-headline');
-  const subEl = document.getElementById('now-subline');
-
-  if (activeDayNum && trip.daySchedule?.[activeDayNum]) {
-    const hour = Number(formattedTime.split(':')[0] || 9);
-    const win = hour < 12 ? 'AM' : hour < 16 ? 'MID' : 'PM';
-    const slot = trip.slotsById?.[trip.daySchedule[activeDayNum][win]];
-    const meta = trip.daysMeta?.[activeDayNum];
-    headlineEl.textContent = `${prefs.simDay !== 'live' ? '[Simulated] ' : ''}Day ${activeDayNum} · ${WINDOW_META[win].short}: ${slot ? slot.title : ''}`;
-    subEl.textContent = slot
-      ? `🥗 ${slot.vegSpot}${slot.cashAlert ? ` · 💵 ${slot.cashAlert}` : ''} · 🏨 ${meta?.hotelSummary || ''}`
-      : '';
-  } else if (trip.startDate && ymd < trip.startDate) {
-    const diffDays = Math.ceil((Date.parse(`${trip.startDate}T00:00:00Z`) - Date.parse(`${ymd}T00:00:00Z`)) / 86400000);
-    const actionCount = (trip.bookings || []).filter((b) => b.status === 'Action Needed').length;
-    headlineEl.textContent = `${diffDays} day${diffDays === 1 ? '' : 's'} to ${trip.flag || ''} takeoff (${trip.startDate})`;
-    subEl.textContent = actionCount
-      ? `⚠️ ${actionCount} stays still marked Action Needed in Bookings · Preview any Day via the dropdown →`
-      : `All stays confirmed! Preview any trip day via the dropdown →`;
-  } else {
-    const dna = computeTravelDna(workspace.trips, trip.id);
-    headlineEl.textContent = `${trip.name} — ${dna.totalDone}/${dna.totalScheduled} completed (${dna.completionPct}%)`;
-    subEl.textContent = `Check Travel OS tab to evolve your Travel DNA rules for the next trip.`;
-  }
-}
-
-// ---------------- Rendering Views ----------------
-function renderTopBar() {
-  const trip = getActiveTrip();
-  document.getElementById('trip-flag').textContent = trip.flag || '🌍';
-  document.getElementById('trip-title').textContent = trip.name;
-
-  const actorPill = document.getElementById('btn-actor-toggle');
-  actorPill.dataset.actor = prefs.actor;
-  document.getElementById('actor-avatar').textContent = prefs.actor.slice(0, 1).toUpperCase();
-  document.getElementById('actor-name').textContent = prefs.actor;
-
-  document.documentElement.setAttribute('data-theme', prefs.theme);
-  document.getElementById('btn-theme-toggle').textContent = prefs.theme === 'dark' ? '☀️' : '🌙';
-
-  const actionCount = (trip.bookings || []).filter((b) => b.status === 'Action Needed').length;
-  for (const id of ['nav-bk-badge', 'bt-bk-badge']) {
-    const el = document.getElementById(id);
-    if (!el) continue;
-    if (actionCount > 0) {
-      el.textContent = String(actionCount);
-      el.classList.remove('hidden');
-    } else {
-      el.classList.add('hidden');
-    }
-  }
-
-  const openTasks = (trip.todos || []).filter((t) => !t.done).length;
-  for (const id of ['nav-pk-badge', 'bt-pk-badge']) {
-    const el = document.getElementById(id);
-    if (!el) continue;
-    if (openTasks > 0) {
-      el.textContent = String(openTasks);
-      el.title = `${openTasks} open action task${openTasks === 1 ? '' : 's'}`;
-      el.classList.remove('hidden');
-    } else {
-      el.classList.add('hidden');
-    }
-  }
-  updateSyncPill();
-}
-
-function renderSwapBanner() {
-  const banner = document.getElementById('swap-banner');
-  const chk = document.getElementById('chk-move-veg');
-  chk.checked = uiState.moveVegWithSwap;
-
-  if (!uiState.swapSource) {
-    banner.classList.add('hidden');
-    return;
-  }
-  const trip = getActiveTrip();
-  const srcSlot = trip.slotsById?.[uiState.swapSource.slotId];
-  const loc = uiState.swapSource.type === 'day'
-    ? `Day ${uiState.swapSource.day} ${WINDOW_META[uiState.swapSource.window].short}`
-    : 'Swap Pool';
-  document.getElementById('swap-source-label').textContent =
-    `Selected [${loc}]: "${srcSlot?.title || ''}" — tap ⇄ on any other slot or Pool card to trade`;
-  banner.classList.remove('hidden');
-}
-
-function getFilteredDays(trip) {
-  const dayNums = Object.keys(trip.daySchedule || {}).map(Number).sort((a, b) => a - b);
-  return dayNums.filter((d) => {
-    const meta = trip.daysMeta?.[d] || {};
-    if (prefs.phaseFilter === 'TOGETHER' && trip.soloFromDay && d >= trip.soloFromDay) return false;
-    if (prefs.phaseFilter === 'SOLO' && trip.soloFromDay && d < trip.soloFromDay) return false;
-    if (prefs.phaseFilter.startsWith('PHASE:')) {
-      const targetPhase = prefs.phaseFilter.slice(6);
-      if (meta.phase !== targetPhase) return false;
-    }
-    if (prefs.hideDone) {
-      const allDone = WINDOWS.every((w) => trip.slotsById?.[trip.daySchedule[d][w]]?.done);
-      if (allDone) return false;
-    }
-    return true;
-  });
-}
-
-function renderBoardView() {
-  const trip = getActiveTrip();
-  const dayNums = Object.keys(trip.daySchedule || {}).map(Number).sort((a, b) => a - b);
-  let totalSlots = 0, doneSlots = 0, mustTotal = 0, mustDone = 0;
-  for (const d of dayNums) {
-    for (const w of WINDOWS) {
-      const s = trip.slotsById?.[trip.daySchedule[d][w]];
-      if (!s) continue;
-      totalSlots++;
-      if (s.done) doneSlots++;
-      if (s.priority === '1·MUST') {
-        mustTotal++;
-        if (s.done) mustDone++;
-      }
-    }
-  }
-  const pct = totalSlots ? Math.round((doneSlots / totalSlots) * 100) : 0;
-  const actionBooks = (trip.bookings || []).filter((b) => b.status === 'Action Needed').length;
-
-  document.getElementById('kpi-strip').innerHTML = `
-    <div class="kpi-tile"><div class="kpi-val">${doneSlots}/${totalSlots} (${pct}%)</div><div class="kpi-lbl">Slots Done</div></div>
-    <div class="kpi-tile"><div class="kpi-val">${mustDone}/${mustTotal}</div><div class="kpi-lbl">1·MUST Hit Rate</div></div>
-    <div class="kpi-tile"><div class="kpi-val">${(trip.poolIds || []).length}</div><div class="kpi-lbl">Swap Pool Ready</div></div>
-    <div class="kpi-tile"><div class="kpi-val">${actionBooks > 0 ? `⚠️ ${actionBooks}` : '✅ All Set'}</div><div class="kpi-lbl">Open Bookings</div></div>
-  `;
-
-  // Phase & Traveler Chips
-  const phases = Array.from(new Set(dayNums.map((d) => trip.daysMeta?.[d]?.phase).filter(Boolean)));
-  const chips = [
-    { id: 'ALL', label: `All ${dayNums.length}d` },
-    ...phases.map((p) => ({ id: `PHASE:${p}`, label: p.replace(/^Phase \d+\s*·\s*/, '') })),
-    ...(trip.soloFromDay ? [
-      { id: 'TOGETHER', label: `👫 Together (D1–${trip.soloFromDay - 1})` },
-      { id: 'SOLO', label: `🎒 Karan Solo (D${trip.soloFromDay}–${dayNums[dayNums.length - 1]})` }
-    ] : [])
-  ];
-  document.getElementById('phase-chips').innerHTML = chips
-    .map((c) => `<button class="chip ${prefs.phaseFilter === c.id ? 'is-active' : ''}" data-phase="${esc(c.id)}" type="button">${esc(c.label)}</button>`)
-    .join('');
-
-  document.getElementById('btn-mode-matrix').classList.toggle('is-active', prefs.boardMode === 'matrix');
-  document.getElementById('btn-mode-cards').classList.toggle('is-active', prefs.boardMode === 'cards');
-  const routeBtn = document.getElementById('btn-toggle-routes');
-  routeBtn.classList.toggle('is-on', prefs.showRoutes);
-  routeBtn.textContent = `🧭 Routes: ${prefs.showRoutes ? 'ON' : 'OFF'}`;
-  const hideBtn = document.getElementById('btn-toggle-hide-done');
-  hideBtn.classList.toggle('is-on', prefs.hideDone);
-
-  const visibleDays = getFilteredDays(trip);
-  const boardContainer = document.getElementById('board-container');
-
-  if (!visibleDays.length) {
-    boardContainer.innerHTML = `<div class="panel-card">No days match current filter. Tap <strong>All</strong> or turn off <strong>Hide Done</strong>.</div>`;
-  } else if (prefs.boardMode === 'matrix') {
-    boardContainer.innerHTML = `<div class="matrix-list">${visibleDays.map((d) => renderMatrixDayRow(trip, d)).join('')}</div>`;
-  } else {
-    boardContainer.innerHTML = `<div class="days-stack">${visibleDays.map((d) => renderDayCard(trip, d, true)).join('')}</div>`;
-  }
-
-  // Render Pool
-  const poolSlots = (trip.poolIds || [])
-    .map((id) => trip.slotsById?.[id])
-    .filter(Boolean)
-    .filter((s) => prefs.poolPrioFilter === 'ALL' || s.priority === prefs.poolPrioFilter);
-
-  document.getElementById('pool-count-pill').textContent = String((trip.poolIds || []).length);
-  document.querySelectorAll('#pool-priority-chips .chip').forEach((el) => {
-    el.classList.toggle('is-active', el.dataset.prio === prefs.poolPrioFilter);
-  });
-
-  document.getElementById('pool-container').innerHTML = poolSlots.map((s) => {
-    const isSrc = uiState.swapSource?.slotId === s.id;
-    return `
-      <article class="pool-card ${isSrc ? 'is-swap-src' : ''}" data-slot-id="${esc(s.id)}">
-        <div>
-          <div class="slot-meta-row">
-            <div class="slot-badges">
-              <span class="prio-dot ${prioClass(s.priority)}">${esc(s.priority)}</span>
-              <span class="win-pill">${esc(WINDOW_META[normalizeSlotWindow(s.recommendedWindow)].short)}</span>
-            </div>
-            ${s.cashAlert ? `<span class="cash-pill">💵 ${esc(s.cashAlert)}</span>` : ''}
-          </div>
-          <h3 class="slot-title" style="margin-top:6px;">
-            <button class="cell-title-btn" style="-webkit-line-clamp:3; font-size:13.5px;" data-action="inspect-slot" data-slot-id="${esc(s.id)}" type="button">${esc(s.title)}</button>
-          </h3>
-          <div class="slot-zone-line" style="margin-top:4px;">📍 ${esc(s.zone)}</div>
-          ${s.notes ? `<p style="margin:6px 0 0; font-size:12px; color:var(--text-muted);">${esc(s.notes)}</p>` : ''}
-        </div>
-        <div>
-          <div class="veg-pair-box" style="margin-bottom:8px;">
-            <div class="veg-pair-txt"><span class="veg-pair-spot">🥗 ${esc(s.vegSpot)}</span>${s.vegDishes ? ` — ${esc(s.vegDishes)}` : ''}</div>
-          </div>
-          <div class="slot-cta-group">
-            <button class="btn btn-sm ${uiState.swapSource && !isSrc ? 'btn-accent' : 'btn-soft'}" data-action="swap-pool" data-slot-id="${esc(s.id)}" type="button">
-              ${isSrc ? 'Selected ✓' : uiState.swapSource ? '⇄ Swap Here' : '⇄ Swap Into Trip'}
-            </button>
-            <button class="slot-ai-btn" data-action="smart-suggest" data-slot-id="${esc(s.id)}" type="button" title="AI swap ideas &amp; quick edit">✨</button>
-            <a class="btn btn-sm btn-ghost" href="${mapsUrl(s.mapsQuery)}" target="_blank" rel="noopener">📍 Map</a>
-            ${s.sourceUrl ? `<a class="btn btn-sm btn-ghost" href="${esc(s.sourceUrl)}" target="_blank" rel="noopener">🔗 Guide</a>` : ''}
-          </div>
-        </div>
-      </article>
-    `;
-  }).join('');
-}
-
-function renderMatrixDayRow(trip, dayNum) {
-  const meta = trip.daysMeta?.[dayNum] || {};
-  const isUnbooked = /action needed/i.test(meta.hotelSummary || '');
-  const cellsHtml = WINDOWS.map((w) => {
-    const sid = trip.daySchedule[dayNum][w];
-    const s = trip.slotsById?.[sid];
-    if (!s) return `<div class="matrix-cell">—</div>`;
-    const isSrc = uiState.swapSource?.slotId === s.id;
-    const isTgt = Boolean(uiState.swapSource) && !isSrc;
-    return `
-      <div class="matrix-cell ${w === 'MID' ? 'is-mid' : ''} ${s.done ? 'is-done' : ''} ${isSrc ? 'is-swap-src' : ''} ${isTgt ? 'is-swap-target' : ''}" data-day="${dayNum}" data-win="${w}" data-slot-id="${esc(s.id)}">
-        <div>
-          <div class="cell-top">
-            <span class="cell-win">${WINDOW_META[w].icon} ${w}</span>
-            <span class="prio-dot ${prioClass(s.priority)}">${esc(s.priority.replace('·', ''))}</span>
-          </div>
-          <button class="cell-title-btn" data-action="inspect-slot" data-slot-id="${esc(s.id)}" data-day="${dayNum}" data-win="${w}" type="button" title="${esc(s.title)}">${esc(s.title)}</button>
-        </div>
-        <div>
-          <div class="cell-veg" title="${esc(s.vegSpot)}">🥗 ${esc(s.vegSpot)}</div>
-          <div class="cell-actions">
-            <button class="mini-btn ${s.done ? 'is-checked' : ''}" data-action="toggle-done" data-slot-id="${esc(s.id)}" type="button" aria-label="Toggle done">${s.done ? '✓' : '○'}</button>
-            <button class="mini-btn is-swap" data-action="swap-day" data-day="${dayNum}" data-win="${w}" data-slot-id="${esc(s.id)}" type="button" title="Swap this slot">${isTgt ? 'Place' : '⇄'}</button>
-            <button class="slot-ai-btn" data-action="smart-suggest" data-slot-id="${esc(s.id)}" data-day="${dayNum}" data-win="${w}" type="button" title="AI swap ideas &amp; quick edit" aria-label="AI suggestions">✨</button>
-          </div>
-        </div>
-      </div>
-    `;
-  }).join('');
-
-  return `
-    <article class="matrix-day" id="matrix-day-${dayNum}">
-      <div class="matrix-day-head">
-        <div class="matrix-day-title">
-          <span class="day-num-badge">D${dayNum}</span>
-          <span>${esc(meta.dateLabel || '')}</span>
-          ${meta.soloMode ? '<span class="prio-dot prio-nice">Solo</span>' : ''}
-        </div>
-        <div class="matrix-day-meta" style="${isUnbooked ? 'color:var(--warning);font-weight:800;' : ''}">
-          ${isUnbooked ? '⚠️ ' : '🏨 '}${esc((meta.hotelSummary || '').split('(')[0].trim())}
-        </div>
-      </div>
-      ${prefs.showRoutes && meta.routeLoop ? `<div class="matrix-route">🧭 ${esc(meta.routeLoop)}</div>` : ''}
-      <div class="matrix-cols">${cellsHtml}</div>
-    </article>
-  `;
-}
-
-function renderDayCard(trip, dayNum, compactBoardMode = false) {
-  const meta = trip.daysMeta?.[dayNum] || {};
-  const isCollapsed = !compactBoardMode && uiState.collapsedDays.has(dayNum);
-  const isUnbooked = /action needed/i.test(meta.hotelSummary || '');
-  const doneCount = WINDOWS.filter((w) => trip.slotsById?.[trip.daySchedule[dayNum][w]]?.done).length;
-
-  const slotsHtml = isCollapsed ? '' : `
-    <div class="day-slots-list">
-      ${WINDOWS.map((w) => {
-        const sid = trip.daySchedule[dayNum][w];
-        const s = trip.slotsById?.[sid];
-        if (!s) return '';
-        const isSrc = uiState.swapSource?.slotId === s.id;
-        return `
-          <div class="slot-row ${w === 'MID' ? 'is-mid' : ''} ${s.done ? 'is-done' : ''} ${isSrc ? 'is-swap-src' : ''}">
-            <div class="slot-meta-row">
-              <div class="slot-badges">
-                <span class="win-pill">${esc(WINDOW_META[w].label)}</span>
-                <span class="mono" style="font-size:11.5px; color:var(--text-muted);">${esc(s.timeRange)}</span>
-                <span class="prio-dot ${prioClass(s.priority)}">${esc(s.priority)}</span>
-                ${s.cashAlert ? `<span class="cash-pill">💵 ${esc(s.cashAlert)}</span>` : ''}
-              </div>
-              <div class="slot-cta-group">
-                <button class="mini-btn ${s.done ? 'is-checked' : ''}" data-action="toggle-done" data-slot-id="${esc(s.id)}" type="button">
-                  ${s.done ? `✓ ${esc(s.doneBy || 'Done')}` : '○ Mark Done'}
-                </button>
-                <button class="mini-btn is-swap" data-action="swap-day" data-day="${dayNum}" data-win="${w}" data-slot-id="${esc(s.id)}" type="button">
-                  ${uiState.swapSource && !isSrc ? '⇄ Swap Here' : '⇄ Swap'}
-                </button>
-                <button class="slot-ai-btn" data-action="smart-suggest" data-slot-id="${esc(s.id)}" data-day="${dayNum}" data-win="${w}" type="button" title="AI swap ideas &amp; quick edit">✨ AI / Edit</button>
-              </div>
-            </div>
-
-            <h3 class="slot-title">${esc(s.title)}</h3>
-            <div class="slot-zone-line">
-              <span>📍 ${esc(s.zone)}</span>
-              ${s.sourceUrl ? `<a href="${esc(s.sourceUrl)}" target="_blank" rel="noopener">🔗 ${esc(s.sourceLabel || 'Guide')} ↗</a>` : ''}
-              <a href="${mapsUrl(s.mapsQuery)}" target="_blank" rel="noopener">🗺️ Google Maps ↗</a>
-            </div>
-
-            <div class="veg-pair-box">
-              <div class="veg-pair-txt">
-                <span class="veg-pair-spot">🥗 ${esc(s.vegSpot)}</span>${s.vegDishes ? ` — ${esc(s.vegDishes)}` : ''}
-              </div>
-              <a class="btn btn-sm btn-ghost" href="${mapsUrl(s.vegMapsQuery)}" target="_blank" rel="noopener">📍 Veg Map</a>
-            </div>
-
-            <div class="slot-footer">
-              <div class="vibe-chips" aria-label="Quick feedback tags">
-                ${[
-                  { id: 'loved', label: '🔥 Loved' },
-                  { id: 'too_hot', label: '🥵 Too Hot' },
-                  { id: 'tiring', label: '😴 Tiring' },
-                  { id: 'great_veg', label: '🥗 Great Veg' }
-                ].map((fb) => `
-                  <button class="vibe-btn ${s.feedback === fb.id ? 'is-active' : ''}" data-action="set-feedback" data-slot-id="${esc(s.id)}" data-fb="${fb.id}" type="button">${fb.label}</button>
-                `).join('')}
-              </div>
-              <button class="btn btn-sm btn-ghost" data-action="inspect-slot" data-slot-id="${esc(s.id)}" data-day="${dayNum}" data-win="${w}" type="button">📝 Notes &amp; Details</button>
-            </div>
-          </div>
-        `;
-      }).join('')}
-    </div>
-  `;
-
-  return `
-    <article class="day-card" id="day-card-${dayNum}">
-      <div class="day-card-head">
-        <div class="day-head-left">
-          <span class="day-num-badge">Day ${dayNum}</span>
-          <div>
-            <div class="day-title-txt">${esc(meta.dateLabel || '')} · ${doneCount}/3 Done</div>
-            <div class="day-hotel-txt ${isUnbooked ? 'is-warn' : ''}">${isUnbooked ? '⚠️ ' : '🏨 '}${esc(meta.hotelSummary || '')}</div>
-          </div>
-        </div>
-        <div class="slot-cta-group">
-          <button class="btn btn-sm btn-soft" data-action="ai-day" data-day="${dayNum}" type="button">✨ Phone AI</button>
-          ${compactBoardMode ? '' : `<button class="btn btn-sm btn-ghost" data-action="toggle-collapse-day" data-day="${dayNum}" type="button">${isCollapsed ? 'Expand ▾' : 'Collapse ▴'}</button>`}
-        </div>
-      </div>
-      ${prefs.showRoutes && meta.routeLoop ? `<div class="matrix-route">🧭 <strong>Loop:</strong> ${esc(meta.routeLoop)}</div>` : ''}
-      ${slotsHtml}
-    </article>
-  `;
-}
-
-function renderDaysView() {
-  const trip = getActiveTrip();
-  const dayNums = Object.keys(trip.daySchedule || {}).map(Number).sort((a, b) => a - b);
-
-  document.getElementById('day-jump-strip').innerHTML = dayNums.map((d) => {
-    const done = WINDOWS.filter((w) => trip.slotsById?.[trip.daySchedule[d][w]]?.done).length;
-    const isWarn = /action needed/i.test(trip.daysMeta?.[d]?.hotelSummary || '');
-    return `<button class="jump-pill ${done === 3 ? 'is-complete' : ''} ${isWarn ? 'is-warn' : ''}" data-action="jump-day" data-day="${d}" type="button">D${d}${isWarn ? ' ⚠️' : done === 3 ? ' ✓' : ''}</button>`;
-  }).join('');
-
-  document.getElementById('days-container').innerHTML = dayNums.map((d) => renderDayCard(trip, d, false)).join('');
-}
-
-function renderBookingsView() {
-  const trip = getActiveTrip();
-  const pinBanner = document.getElementById('pin-banner');
-
-  if (uiState.locked) {
-    pinBanner.innerHTML = `
-      <div>
-        <strong>🔒 Sensitive PNRs, Hostel PINs &amp; Host Numbers Protected</strong>
-        <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Enter your 4-digit Trip PIN once per phone (default: <span class="mono">1224</span>) to reveal codes and enable multi-phone KV write sync.</div>
-      </div>
-      <form id="form-unlock-pin" class="pin-form">
-        <input id="input-trip-pin" class="input-sm mono" type="password" inputmode="numeric" maxlength="12" placeholder="PIN (1224)" value="${esc(prefs.pin)}" style="width:118px;" />
-        <button class="btn btn-sm btn-primary" type="submit">Unlock</button>
-      </form>
-    `;
-  } else {
-    pinBanner.innerHTML = `
-      <div>
-        <strong>🔓 Bookings Unlocked &amp; Sync Armed</strong>
-        <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Tap any PNR or hostel PIN to copy. Changes sync across Karan &amp; Radhika's phones via Workers KV.</div>
-      </div>
-      <button id="btn-lock-pin" class="btn btn-sm btn-ghost" type="button">🔒 Lock Screen</button>
-    `;
-  }
-
-  const actionBookings = (trip.bookings || []).filter((b) => b.status === 'Action Needed');
-  const otherBookings = (trip.bookings || []).filter((b) => b.status !== 'Action Needed');
-
-  const icsBar = `
-    <div class="slot-cta-group" style="margin:0 0 12px; justify-content:flex-end;">
-      <button class="btn btn-sm btn-soft" data-action="export-ics" type="button" title="Download itinerary + bookings as a calendar file">📅 Export .ics</button>
-    </div>
-  `;
-
-  document.getElementById('bookings-action-section').innerHTML = icsBar + (actionBookings.length
-    ? `<h2 class="section-title" style="margin-bottom:8px;">⚠️ Action Needed (${actionBookings.length})</h2>
-       <div class="booking-grid">${actionBookings.map((b) => renderBookingCard(b)).join('')}</div>`
-    : `<div class="panel-card" style="margin-bottom:14px; background:var(--bg-sage-soft);">✅ All stays &amp; flights confirmed!</div>`);
-
-  document.getElementById('bookings-confirmed-section').innerHTML = `
-    <h2 class="section-title" style="margin-bottom:8px;">Confirmed &amp; Reference Records (${otherBookings.length})</h2>
-    <div class="booking-grid">${otherBookings.map((b) => renderBookingCard(b)).join('')}</div>
-  `;
-}
-
-function renderBookingCard(b) {
-  const isAction = b.status === 'Action Needed';
-  const isCancelled = /cancelled/i.test(b.status || '');
-  return `
-    <article class="booking-card ${isAction ? 'is-action' : ''} ${isCancelled ? 'is-cancelled' : ''}">
-      <div class="slot-meta-row">
-        <span class="prio-dot ${isAction ? 'prio-must' : isCancelled ? 'prio-opt' : 'prio-high'}">${esc(b.status)}</span>
-        <span class="mono" style="font-size:12px; font-weight:700;">${esc(b.amount || '')}</span>
-      </div>
-      <div>
-        <h3 class="slot-title">${esc(b.service)}</h3>
-        <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">📅 ${esc(b.dates)}</div>
-      </div>
-      <div class="code-box">
-        <span style="overflow:hidden; text-overflow:ellipsis;">${esc(b.code)}</span>
-        <button class="mini-btn" data-action="copy-text" data-text="${esc(b.code)}" type="button">📋 Copy</button>
-      </div>
-      <div style="font-size:12.5px; color:var(--text-muted);">${esc(b.details)}</div>
-      <div class="slot-cta-group">
-        ${isAction ? `<button class="btn btn-sm btn-primary" data-action="edit-booking" data-id="${esc(b.id)}" type="button">✏️ Log Confirmed Booking</button>` : `<button class="btn btn-sm btn-ghost" data-action="edit-booking" data-id="${esc(b.id)}" type="button">✏️ Edit</button>`}
-        ${isAction ? `<button class="btn btn-sm btn-soft" data-action="ai-preset" data-preset="unbooked_stays" type="button">✨ Ask Phone AI</button>` : ''}
-        ${b.linkUrl ? `<a class="btn btn-sm btn-ghost" href="${esc(b.linkUrl)}" target="_blank" rel="noopener">🔗 ${esc(b.linkLabel || 'Open')} ↗</a>` : ''}
-      </div>
-    </article>
-  `;
-}
-
-function renderVegAndKitView() {
-  const trip = getActiveTrip();
-  const chefCards = trip.chefCards && trip.chefCards.length ? trip.chefCards : [
-    {
-      id: 'jay',
-      badge: 'Strict Vegetarian / Vegan',
-      headline: trip.dietaryMode || 'Strict Vegetarian / Vegan',
-      subHeadline: 'Offline Dietary Card',
-      rulesThai: ['No meat, poultry, fish, seafood, or animal stock.'],
-      englishSummary: 'Please prepare strictly vegetarian without meat or seafood broths.'
-    }
-  ];
-  const activeChef = chefCards.find((c) => c.id === prefs.chefMode) || chefCards[0];
-
-  // Collect cash/fee slots across scheduled itinerary
-  const cashAlerts = [];
-  for (const d of Object.keys(trip.daySchedule || {}).map(Number).sort((a, b) => a - b)) {
-    for (const w of WINDOWS) {
-      const s = trip.slotsById?.[trip.daySchedule[d][w]];
-      if (s?.cashAlert) {
-        cashAlerts.push({ day: d, win: w, title: s.title, alert: s.cashAlert });
-      }
-    }
-  }
-
-  const fx = getTripRateConfig(trip);
-  const localRate = fx.perAed;
-  const inrRate = fx.inrPer100;
-  const sampleLocal = fx.sampleLocal;
-  const localDecimals = localRate < 2 ? 2 : 0;
-
-  document.getElementById('veg-kit-container').innerHTML = `
-    <!-- Thai Show-to-Chef Card -->
-    <article class="panel-card">
-      <div class="section-head" style="margin-bottom:8px;">
-        <div>
-          <h2 class="section-title">🙏 Show-to-Chef Offline Dietary Card</h2>
-          <p class="section-sub">Works 100% offline on longtail islands &amp; street stalls</p>
-        </div>
-        <div class="slot-cta-group">
-          ${chefCards.map((c) => `<button class="btn btn-sm ${activeChef.id === c.id ? 'btn-primary' : 'btn-ghost'}" data-action="chef-mode" data-mode="${esc(c.id)}" type="button">${esc(c.badge)}</button>`).join('')}
-          <button class="btn btn-sm btn-accent" data-action="chef-fullscreen" type="button">⛶ Fullscreen</button>
-        </div>
-      </div>
-      <div class="chef-card-box">
-        <div class="chef-thai-head">${esc(activeChef.headline)}</div>
-        <ul class="chef-thai-list">
-          ${(activeChef.rulesThai || []).map((r) => `<li>${esc(r)}</li>`).join('')}
-        </ul>
-        <div class="chef-eng">${esc(activeChef.englishSummary)}</div>
-      </div>
-    </article>
-
-    <!-- Offline Currency Converter -->
-    <article class="panel-card">
-      <div class="section-head" style="margin-bottom:6px;">
-        <div>
-          <h2 class="section-title">💱 Offline ${esc(fx.currency)} ↔ AED ↔ INR Converter</h2>
-          <p class="section-sub">Edit rates anytime offline (default: 1 AED = ${localRate} ${esc(fx.currency)} · 100 ${esc(fx.currency)} = ${inrRate} INR)</p>
-        </div>
-      </div>
-      <div class="chip-scroll" style="margin-bottom:8px;">
-        ${fx.presets.map((v) => `<button class="chip" data-action="conv-preset" data-thb="${v}" type="button">${esc(fx.symbol)}${v.toLocaleString('en-US')}</button>`).join('')}
-      </div>
-      <div class="conv-grid">
-        <div class="field-group">
-          <label for="conv-thb">${esc(fx.currency)} (${esc(fx.symbol)})</label>
-          <input id="conv-thb" class="input-full mono" type="number" step="any" value="${sampleLocal}" />
-        </div>
-        <div class="field-group">
-          <label for="conv-aed">AED (د.إ)</label>
-          <input id="conv-aed" class="input-full mono" type="number" step="any" value="${localRate > 0 ? (sampleLocal / localRate).toFixed(1) : '0.0'}" />
-        </div>
-        <div class="field-group">
-          <label for="conv-inr">INR (₹)</label>
-          <input id="conv-inr" class="input-full mono" type="number" step="any" value="${Math.round((sampleLocal / 100) * inrRate)}" />
-        </div>
-      </div>
-      <div class="rate-grid">
-        <div class="field-group">
-          <label for="rate-thb-aed">Rate: 1 AED → ${esc(fx.currency)}</label>
-          <input id="rate-thb-aed" class="input-sm mono" type="number" step="${localDecimals ? '0.001' : '0.05'}" value="${localRate}" />
-        </div>
-        <div class="field-group">
-          <label for="rate-inr-thb">Rate: 100 ${esc(fx.currency)} → INR</label>
-          <input id="rate-inr-thb" class="input-sm mono" type="number" step="1" value="${inrRate}" />
-        </div>
-      </div>
-    </article>
-
-    <!-- Cash & Park Fee Checklist -->
-    <article class="panel-card">
-      <h2 class="section-title" style="margin-bottom:6px;">💵 Cash-Only &amp; National Park Fees (${cashAlerts.length})</h2>
-      <div style="display:flex; flex-direction:column; gap:6px;">
-        ${cashAlerts.map((c) => `
-          <div style="display:flex; justify-content:space-between; gap:8px; padding:7px 9px; border-radius:8px; background:var(--bg-amber-soft); font-size:12.5px;">
-            <span><strong>Day ${c.day} ${WINDOW_META[c.win].icon}:</strong> ${esc(c.title.split(':')[0])}</span>
-            <span class="mono" style="font-weight:700; white-space:nowrap;">${esc(c.alert)}</span>
-          </div>
-        `).join('')}
-      </div>
-    </article>
-
-    <!-- Vegetarian Dining Zones -->
-    ${(trip.vegZones || []).length ? `
-      <article class="panel-card">
-        <h2 class="section-title" style="margin-bottom:8px;">📍 Location-Paired Vegetarian Guide</h2>
-        <div style="display:flex; flex-direction:column; gap:12px;">
-          ${trip.vegZones.map((z) => `
-            <div>
-              <h3 style="margin:0 0 6px; font-size:14px; color:var(--primary);">${esc(z.zone)}</h3>
-              <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:8px;">
-                ${z.places.map((p) => `
-                  <div class="veg-pair-box" style="margin:0;">
-                    <div class="veg-pair-txt">
-                      <div class="veg-pair-spot">${esc(p.name)}</div>
-                      <div style="margin-top:3px;">${esc(p.dishes)}</div>
-                    </div>
-                    <a class="btn btn-sm btn-ghost" href="${mapsUrl(p.mapsQuery || p.name)}" target="_blank" rel="noopener">📍 Map</a>
-                  </div>
-                `).join('')}
-              </div>
-            </div>
-          `).join('')}
-        </div>
-      </article>
-    ` : ''}
-
-    <!-- 2-Day Ao Nang Scuba Hub -->
-    ${(trip.scubaCenters || []).length ? `
-      <article class="panel-card">
-        <h2 class="section-title" style="margin-bottom:6px;">🤿 2-Day Ao Nang PADI 5★ Scuba Hub</h2>
-        <p class="section-sub" style="margin-bottom:10px;">Pool Try-Dive (14 Dec) + 2 Reef Boat Dives (15 Dec)</p>
-        <div class="booking-grid" style="margin-bottom:0;">
-          ${trip.scubaCenters.map((sc) => `
-            <div class="booking-card">
-              <div class="slot-meta-row">
-                <strong>${esc(sc.name)}</strong>
-                <span class="prio-dot prio-high">${esc(sc.price)}</span>
-              </div>
-              <div style="font-size:12px; color:var(--text-muted);">${esc(sc.address)}</div>
-              <div style="font-size:12.5px;">${esc(sc.plan)}</div>
-              <div class="slot-cta-group">
-                ${sc.phone ? `<a class="btn btn-sm btn-soft" href="tel:${esc(sc.phone.replace(/\s+/g, ''))}">📞 ${esc(sc.phone)}</a>` : ''}
-                <a class="btn btn-sm btn-ghost" href="${mapsUrl(sc.name + ' Ao Nang Krabi')}" target="_blank" rel="noopener">📍 Map</a>
-                ${sc.url ? `<a class="btn btn-sm btn-ghost" href="${esc(sc.url)}" target="_blank" rel="noopener">🔗 Site ↗</a>` : ''}
-              </div>
-            </div>
-          `).join('')}
-        </div>
-      </article>
-    ` : ''}
-  `;
-}
-
-function renderOsView() {
-  const trip = getActiveTrip();
-  const dna = computeTravelDna(workspace.trips, trip.id);
-  const dayNums = Object.keys(trip.daySchedule || {}).map(Number).sort((a, b) => a - b);
-
-  const presets = [
-    { id: 'rain_heat', title: '🌧️ Rain / Heat Reshuffle', desc: 'Instant indoor & shaded backup plan' },
-    { id: 'low_energy', title: '😴 Slept Late / Recovery', desc: 'Gentle start + protect highlights' },
-    { id: 'veg_finder', title: '🥗 Nearby Veg / Jay Finder', desc: 'Open strict-veg spots near today' },
-    { id: 'unbooked_stays', title: '🏨 Pick Unbooked Stays', desc: 'Lock Phi Phi & Dec 22–24 base' },
-    { id: 'new_trip', title: '🚀 Build Future Trip', desc: 'Generate full JSON trip from DNA' },
-    { id: 'dna_retro', title: '🧬 Evolve Travel DNA', desc: 'Upgrade rules from trip feedback' }
-  ];
-
-  const compiled = buildPhoneAiPrompt(trip, dna, prefs.aiPreset, {
-    dayNum: prefs.aiDayNum,
-    newDestination: prefs.aiNewDest,
-    newDays: prefs.aiNewDays
-  });
-  uiState.lastCompiledPrompt = compiled;
-
-  const allTrips = Object.values(workspace.trips || {});
-  const perms = workspace.connectorPermissions || createDefaultConnectorPermissions(0);
-  const feed = workspace.connectedAppsFeed || createDefaultConnectedFeed();
-  const enabledCount = ['gmail', 'gcalendar', 'gdrive', 'notion'].filter((k) => perms[k]?.enabled).length;
-
-  const connectorRows = [
-    { id: 'gmail', icon: '✉️', name: 'Gmail Reservations & Vouchers', desc: 'Read-only scan for MakeMyTrip, IHG, Wizz Air, Turkish Airlines & Airbnb confirmations.' },
-    { id: 'gcalendar', icon: '📅', name: 'Google Calendar Conflict Check', desc: 'Read-only check across trip dates for overlaps, flights & visa appointments.' },
-    { id: 'gdrive', icon: '📄', name: 'Google Drive & Sheets Budgets', desc: 'Read-only reference lookup — never overwrites your sheets or docs.' },
-    { id: 'notion', icon: '🗂️', name: 'Notion Trip Pages & Checklists', desc: 'Read-only lookup of Notion notes & linked trip databases.' }
-  ];
-
-  document.getElementById('os-container').innerHTML = `
-    <!-- Connected Apps & Explicit User Permissions -->
-    <article class="panel-card">
-      <div class="section-head" style="margin-bottom:6px;">
-        <div>
-          <h2 class="section-title">🔌 Connected Apps &amp; User Permissions (${enabledCount}/4 Active)</h2>
-          <p class="section-sub">Grant or revoke read-only access per app. Live scans run only for switches you enable.</p>
-        </div>
-        <button id="btn-sync-connectors" class="btn btn-sm btn-primary" data-action="sync-connectors-now" type="button" ${uiState.connectorBusy ? 'disabled' : ''}>
-          ${uiState.connectorBusy ? '⏳ Scanning…' : '🔄 Sync Live Now'}
-        </button>
-      </div>
-
-      <div class="perm-grid">
-        ${connectorRows.map((c) => {
-          const isOn = Boolean(perms[c.id]?.enabled);
-          return `
-            <div class="perm-row">
-              <div class="perm-info">
-                <div class="perm-title"><span>${c.icon} ${esc(c.name)}</span><span class="win-pill">${isOn ? '✓ Permitted (Read-Only)' : 'Blocked'}</span></div>
-                <div class="perm-desc">${esc(c.desc)}</div>
-              </div>
-              <label class="perm-toggle" aria-label="Toggle ${esc(c.name)} permission">
-                <input type="checkbox" data-action="toggle-connector-perm" data-channel="${c.id}" ${isOn ? 'checked' : ''} />
-                <span class="perm-slider"></span>
-              </label>
-            </div>
-          `;
-        }).join('')}
-      </div>
-
-      ${(feed.conflicts || []).length ? `
-        <div class="feed-list">
-          ${(feed.conflicts || []).map((cf) => `
-            <div class="feed-item is-conflict">
-              <strong>⚠️ ${esc(cf.title)}</strong>
-              <div style="margin-top:2px; color:var(--text-muted);">${esc(cf.detail)}</div>
-            </div>
-          `).join('')}
-        </div>
-      ` : ''}
-
-      <details style="margin-top:10px;">
-        <summary style="font-size:12.5px; font-weight:700; cursor:pointer; color:var(--primary);">📥 Verified Connected Discoveries (${(feed.items || []).length}) · Last sync ${esc((feed.lastSyncAt || '').slice(0, 16).replace('T', ' '))}</summary>
-        <div class="feed-list">
-          ${(feed.items || []).slice(0, 8).map((it) => `
-            <div class="feed-item">
-              <div style="display:flex; justify-content:space-between; gap:6px;">
-                <strong>${esc(it.title)}</strong>
-                <span class="win-pill">${esc(it.source)}</span>
-              </div>
-              <div style="margin-top:2px; color:var(--text-muted);">${esc(it.detail)}</div>
-            </div>
-          `).join('')}
-        </div>
-      </details>
-
-      <hr style="border:none; border-top:1px solid var(--border); margin:12px 0;" />
-
-      <form id="form-parse-voucher" style="display:flex; flex-direction:column; gap:8px;">
-        <label for="input-parse-voucher" style="font-size:12.5px; font-weight:700;">✉️ Instant Email / Voucher Confirmation Extractor</label>
-        <textarea id="input-parse-voucher" class="textarea-full" style="min-height:70px; font-family:var(--font-sans);" placeholder="Paste any MakeMyTrip, IHG, Wizz Air, Turkish Airlines or Airbnb confirmation email text here..."></textarea>
-        <div class="inline-form" style="margin-top:0;">
-          <select id="select-parse-target-trip" class="input-sm">
-            <option value="AUTO">Auto-Detect Destination Trip</option>
-            ${allTrips.map((t) => `<option value="${esc(t.id)}" ${t.id === trip.id ? 'selected' : ''}>${esc(t.flag || '')} ${esc(t.name)}</option>`).join('')}
-          </select>
-          <button class="btn btn-sm btn-accent" type="submit">⚡ Extract &amp; Add to Stays</button>
-        </div>
-      </form>
-    </article>
-
-    <!-- Native Phone AI Bridge -->
-    <article class="panel-card">
-      <h2 class="section-title">📲 Native Phone AI Bridge (Zero-Bloat Companion)</h2>
-      <p class="section-sub">Uses your phone's ChatGPT / Gemini / Claude app directly via Share Sheet or Clipboard — pre-packed with your live itinerary &amp; Travel DNA.</p>
-
-      <div class="preset-grid">
-        ${presets.map((p) => `
-          <button class="preset-btn ${prefs.aiPreset === p.id ? 'is-active' : ''}" data-action="select-ai-preset" data-preset="${p.id}" type="button">
-            <span class="preset-title">${esc(p.title)}</span>
-            <span class="preset-desc">${esc(p.desc)}</span>
-          </button>
-        `).join('')}
-      </div>
-
-      <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-        ${prefs.aiPreset === 'new_trip' ? `
-          <div class="field-group" style="flex:1 1 180px;">
-            <label for="ai-new-dest">Destination</label>
-            <input id="ai-new-dest" class="input-full" type="text" value="${esc(prefs.aiNewDest)}" placeholder="e.g. Kyoto & Tokyo, Japan" />
-          </div>
-          <div class="field-group" style="width:100px;">
-            <label for="ai-new-days">Days</label>
-            <input id="ai-new-days" class="input-full mono" type="number" min="2" max="30" value="${Number(prefs.aiNewDays || 7)}" />
-          </div>
-        ` : `
-          <div class="field-group" style="min-width:160px;">
-            <label for="ai-day-select">Target Day Context</label>
-            <select id="ai-day-select" class="input-full">
-              ${dayNums.map((d) => `<option value="${d}" ${Number(prefs.aiDayNum) === d ? 'selected' : ''}>Day ${d} — ${esc(trip.daysMeta?.[d]?.dateLabel || '')}</option>`).join('')}
-            </select>
-          </div>
-        `}
-      </div>
-
-      <div class="field-group">
-        <label for="ai-prompt-preview">Compiled Smart Prompt (Ready to Share or Copy)</label>
-        <textarea id="ai-prompt-preview" class="textarea-full" readonly>${esc(compiled)}</textarea>
-      </div>
-
-      <div class="ai-actions-row">
-        <button id="btn-share-phone-ai" class="btn btn-primary" type="button">📲 Share to Phone AI</button>
-        <button id="btn-copy-phone-ai" class="btn btn-soft" type="button">📋 Copy Smart Prompt</button>
-        <a class="btn btn-sm btn-ghost" href="https://chatgpt.com/" target="_blank" rel="noopener">ChatGPT ↗</a>
-        <a class="btn btn-sm btn-ghost" href="https://gemini.google.com/" target="_blank" rel="noopener">Gemini ↗</a>
-        <a class="btn btn-sm btn-ghost" href="https://claude.ai/" target="_blank" rel="noopener">Claude ↗</a>
-      </div>
-
-      <hr style="border:none; border-top:1px solid var(--border); margin:14px 0;" />
-
-      <div class="field-group">
-        <label for="ai-paste-input">1-Tap Paste Phone AI Reply (Auto-Detects Swaps, Edits, Bookings, or Brand-New Trips)</label>
-        <textarea id="ai-paste-input" class="textarea-full" placeholder="Paste your phone AI's response containing a \`\`\`json block here..."></textarea>
-      </div>
-      <div class="ai-actions-row">
-        <button id="btn-preview-ai-import" class="btn btn-accent" type="button">⚡ Preview &amp; Apply AI Reply</button>
-      </div>
-      ${uiState.pendingAiPreview ? `
-        <div style="margin-top:10px; padding:10px; border-radius:10px; background:var(--bg-teal-soft); border:1px solid var(--primary);">
-          <strong>Ready to Apply:</strong> ${esc(uiState.pendingAiPreview.summary)}
-          <div class="ai-actions-row">
-            <button id="btn-confirm-ai-import" class="btn btn-sm btn-primary" type="button">✓ Confirm &amp; Sync</button>
-            <button id="btn-discard-ai-import" class="btn btn-sm btn-ghost" type="button">Discard</button>
-          </div>
-        </div>
-      ` : ''}
-    </article>
-
-    <!-- Self-Evolving Travel DNA -->
-    <article class="panel-card">
-      <h2 class="section-title">🧬 Learned Travel DNA (${dna.tripCount} Trip${dna.tripCount === 1 ? '' : 's'})</h2>
-      <div class="kpi-strip" style="margin:10px 0;">
-        <div class="kpi-tile"><div class="kpi-val">${dna.windowRates.AM}%</div><div class="kpi-lbl">☀️ AM Hit Rate</div></div>
-        <div class="kpi-tile"><div class="kpi-val">${dna.windowRates.MID}%</div><div class="kpi-lbl">❄️ Midday AC</div></div>
-        <div class="kpi-tile"><div class="kpi-val">${dna.windowRates.PM}%</div><div class="kpi-lbl">🌅 PM Hit Rate</div></div>
-        <div class="kpi-tile"><div class="kpi-val">🔥${dna.feedbackCounts.loved} · 🥵${dna.feedbackCounts.too_hot}</div><div class="kpi-lbl">Vibe Signals</div></div>
-      </div>
-
-      ${dna.recommendations.length ? `
-        <div style="display:flex; flex-direction:column; gap:6px; margin-bottom:10px;">
-          ${dna.recommendations.map((rec) => `
-            <div style="padding:8px 10px; border-radius:10px; background:${rec.severity === 'warn' ? 'var(--bg-amber-soft)' : 'var(--bg-soft)'}; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
-              <div style="font-size:12.5px;">
-                <strong>${esc(rec.title)}:</strong> ${esc(rec.detail)}
-              </div>
-              ${rec.targetTab ? `<button class="btn btn-sm btn-ghost" data-action="go-tab" data-tab="${rec.targetTab}" type="button">${esc(rec.actionLabel)}</button>` : ''}
-              ${rec.presetId ? `<button class="btn btn-sm btn-soft" data-action="select-ai-preset" data-preset="${rec.presetId}" type="button">${esc(rec.actionLabel)}</button>` : ''}
-            </div>
-          `).join('')}
-        </div>
-      ` : ''}
-
-      <h3 style="margin:8px 0 4px; font-size:13.5px;">Evolved Rules Applied to Future Trips</h3>
-      <ul style="margin:0; padding-left:18px; font-size:12.5px; color:var(--text-muted); display:flex; flex-direction:column; gap:4px;">
-        ${dna.rules.map((r) => `<li>${esc(r)}</li>`).join('')}
-      </ul>
-    </article>
-
-    <!-- Multi-Trip Workspace & Google Sheets CSV / Calendar / JSON Backup -->
-    <article class="panel-card">
-      <div class="section-head" style="margin-bottom:8px;">
-        <div>
-          <h2 class="section-title">🌍 Multi-Trip Switcher &amp; Backups</h2>
-          <p class="section-sub">Switch trips anytime or export Calendar (.ics), CSV &amp; JSON</p>
-        </div>
-        <button id="btn-create-trip-os" class="btn btn-sm btn-primary" type="button">+ New Trip</button>
-      </div>
-      <div style="display:flex; flex-direction:column; gap:6px; margin-bottom:12px;">
-        ${allTrips.map((t) => `
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:10px; border:1px solid ${t.id === trip.id ? 'var(--primary)' : 'var(--border)'}; background:${t.id === trip.id ? 'var(--bg-teal-soft)' : 'var(--bg-soft)'};">
-            <div>
-              <strong>${esc(t.flag || '🌍')} ${esc(t.name)}</strong>
-              <div style="font-size:11.5px; color:var(--text-muted);">${esc(t.startDate)} → ${esc(t.endDate)} · ${Object.keys(t.daySchedule || {}).length} days</div>
-            </div>
-            <div class="slot-cta-group">
-              ${t.id === trip.id ? `<span class="prio-dot prio-high">Active</span>` : `<button class="btn btn-sm btn-primary" data-action="switch-trip" data-id="${esc(t.id)}" type="button">Open</button>`}
-            </div>
-          </div>
-        `).join('')}
-      </div>
-
-      <div class="ai-actions-row">
-        <button class="btn btn-sm btn-primary" data-action="export-ics" type="button">📅 Export Calendar (.ics)</button>
-        <button id="btn-export-csv" class="btn btn-sm btn-soft" type="button">📄 Export CSV</button>
-        <button id="btn-export-json" class="btn btn-sm btn-soft" type="button">💾 Export Full JSON</button>
-        ${trip.sourceSheetUrl ? `<a class="btn btn-sm btn-ghost" href="${esc(trip.sourceSheetUrl)}" target="_blank" rel="noopener">📊 Google Sheet ↗</a>` : ''}
-        <button id="btn-change-pin" class="btn btn-sm btn-ghost" type="button">🔐 Change Trip PIN</button>
-        <button class="btn btn-sm btn-ghost" data-action="reset-active-trip-v2" type="button">↺ Reset Current Trip</button>
-      </div>
-    </article>
-
-    <!-- Recent Multi-Phone Activity Feed -->
-    <article class="panel-card">
-      <h2 class="section-title" style="margin-bottom:6px;">🔄 Two-Phone Sync Log</h2>
-      <div style="display:flex; flex-direction:column; gap:5px; font-size:12px;">
-        ${(trip.activityFeed || []).slice(0, 12).map((item) => `
-          <div style="display:flex; justify-content:space-between; gap:8px; padding:5px 0; border-bottom:1px solid var(--border);">
-            <span><strong>${esc(item.actor)}:</strong> ${esc(item.summary)}</span>
-            <span class="mono" style="color:var(--text-faint); white-space:nowrap;">${new Date(item.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-          </div>
-        `).join('')}
-      </div>
-    </article>
-  `;
-}
-
-function renderActiveTab() {
-  document.querySelectorAll('.tab-view').forEach((el) => {
-    el.classList.toggle('is-active', el.id === `view-${prefs.activeTab}`);
-  });
-  document.querySelectorAll('[data-tab]').forEach((btn) => {
-    btn.classList.toggle('is-active', btn.dataset.tab === prefs.activeTab);
-  });
-
-  if (prefs.activeTab === 'board') renderBoardView();
-  else if (prefs.activeTab === 'days') renderDaysView();
-  else if (prefs.activeTab === 'pack') renderPackView();
-  else if (prefs.activeTab === 'bookings') renderBookingsView();
-  else if (prefs.activeTab === 'veg') renderVegAndKitView();
-  else if (prefs.activeTab === 'os') renderOsView();
-}
-
-function renderAll() {
-  ensureWorkspaceUpgraded();
-  renderQuickTripStrip();
-  renderTopBar();
-  renderSwapBanner();
-  renderNowStrip();
-  renderActiveTab();
-}
-
-// ---------------- Modals ----------------
-function openModal(title, html) {
-  document.getElementById('modal-title').textContent = title;
-  document.getElementById('modal-body').innerHTML = html;
-  document.getElementById('modal-backdrop').classList.remove('hidden');
-}
-
-function closeModal() {
-  document.getElementById('modal-backdrop').classList.add('hidden');
-}
-
-function openSlotDetailModal(slotId, dayNum = null, win = null) {
-  const trip = getActiveTrip();
-  const s = trip.slotsById?.[slotId];
-  if (!s) return;
-  const locText = dayNum && win ? `Day ${dayNum} · ${WINDOW_META[win].label}` : 'Swap-In Backup Pool';
-  openModal(s.title, `
-    <div class="slot-badges">
-      <span class="win-pill">${esc(locText)}</span>
-      <span class="mono" style="font-size:12px;">${esc(s.timeRange)}</span>
-      <span class="prio-dot ${prioClass(s.priority)}">${esc(s.priority)}</span>
-      ${s.cashAlert ? `<span class="cash-pill">💵 ${esc(s.cashAlert)}</span>` : ''}
-    </div>
-    <div style="font-size:13px; color:var(--text-muted);">📍 <strong>Zone:</strong> ${esc(s.zone)}</div>
-    ${s.details ? `<div style="font-size:13px;">${esc(s.details)}</div>` : ''}
-    <div class="veg-pair-box">
-      <div class="veg-pair-txt">
-        <div class="veg-pair-spot">🥗 Paired Veg: ${esc(s.vegSpot)}</div>
-        ${s.vegDishes ? `<div style="margin-top:3px;">${esc(s.vegDishes)}</div>` : ''}
-      </div>
-      <a class="btn btn-sm btn-soft" href="${mapsUrl(s.vegMapsQuery)}" target="_blank" rel="noopener">📍 Veg Map</a>
-    </div>
-    <div class="field-group">
-      <label for="modal-slot-notes">Personal Notes (Synced across both phones)</label>
-      <textarea id="modal-slot-notes" class="textarea-full" style="min-height:76px; font-family:var(--font-sans);" placeholder="Add driver phone, ferry booking ref, meeting point...">${esc(s.notes || '')}</textarea>
-    </div>
-    <div class="ai-actions-row">
-      <button id="modal-save-note" class="btn btn-primary" data-slot-id="${esc(s.id)}" type="button">💾 Save Note</button>
-      <button id="modal-toggle-done" class="btn btn-soft" data-slot-id="${esc(s.id)}" type="button">${s.done ? 'Reopen Slot' : '✓ Mark Done'}</button>
-      <a class="btn btn-ghost" href="${mapsUrl(s.mapsQuery)}" target="_blank" rel="noopener">🗺️ Activity Map</a>
-      ${s.sourceUrl ? `<a class="btn btn-ghost" href="${esc(s.sourceUrl)}" target="_blank" rel="noopener">🔗 Guide ↗</a>` : ''}
-    </div>
-  `);
-}
-
-function openAddCustomSlotModal() {
-  const trip = getActiveTrip();
-  const dayNums = Object.keys(trip.daySchedule || {}).map(Number).sort((a, b) => a - b);
-  openModal('Add Custom Activity & Paired Veg Dish', `
-    <form id="form-add-custom" style="display:flex; flex-direction:column; gap:10px;">
-      <div class="field-group">
-        <label for="add-target-day">Destination</label>
-        <select id="add-target-day" class="input-full">
-          <option value="POOL">Add to Swap-In Priority Pool</option>
-          ${dayNums.map((d) => `<option value="${d}">Day ${d} — ${esc(trip.daysMeta?.[d]?.dateLabel || '')}</option>`).join('')}
-        </select>
-      </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-        <div class="field-group">
-          <label for="add-window">Window</label>
-          <select id="add-window" class="input-full">
-            <option value="AM">☀️ Half 1 (AM)</option>
-            <option value="MID">❄️ Midday AC</option>
-            <option value="PM">🌅 Half 2 (PM)</option>
-          </select>
-        </div>
-        <div class="field-group">
-          <label for="add-prio">Priority</label>
-          <select id="add-prio" class="input-full">
-            <option value="1·MUST">1·MUST DO</option>
-            <option value="2·HIGH" selected>2·HIGH</option>
-            <option value="3·NICE">3·NICE</option>
-            <option value="4·OPT">4·OPTIONAL</option>
-          </select>
-        </div>
-      </div>
-      <div class="field-group">
-        <label for="add-title">Activity Title &amp; Details *</label>
-        <input id="add-title" class="input-full" required placeholder="e.g. Emerald Lagoon Kayaking + Sunset Dip" />
-      </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-        <div class="field-group">
-          <label for="add-time">Time Window</label>
-          <input id="add-time" class="input-full" placeholder="e.g. 08:00–11:30" value="Flexible" />
-        </div>
-        <div class="field-group">
-          <label for="add-zone">Zone / Area</label>
-          <input id="add-zone" class="input-full" placeholder="e.g. Ao Nang / Railay" />
-        </div>
-      </div>
-      <div class="field-group">
-        <label for="add-veg-spot">Paired Vegetarian Spot</label>
-        <input id="add-veg-spot" class="input-full" placeholder="e.g. PLANT-ERIAN Ao Nang" />
-      </div>
-      <div class="field-group">
-        <label for="add-veg-dishes">Must-Try Veg Dishes</label>
-        <input id="add-veg-dishes" class="input-full" placeholder="e.g. Vegan Khao Soi, Crispy Tofu Bao" />
-      </div>
-      <button class="btn btn-primary" type="submit">✓ Save &amp; Sync</button>
-    </form>
-  `);
-}
-
-function openTripSwitcherModal() {
-  const allTrips = Object.values(workspace.trips || {});
-  openModal('Switch or Add Trip', `
-    <div style="display:flex; flex-direction:column; gap:8px;">
-      ${allTrips.map((t) => `
-        <button class="btn ${t.id === workspace.activeTripId ? 'btn-primary' : 'btn-soft'}" style="justify-content:space-between;" data-action="switch-trip-modal" data-id="${esc(t.id)}" type="button">
-          <span>${esc(t.flag || '🌍')} ${esc(t.name)}</span>
-          <span style="font-size:11.5px; opacity:0.85;">${esc(t.startDate)} (${Object.keys(t.daySchedule || {}).length}d)</span>
-        </button>
-      `).join('')}
-    </div>
-    <hr style="border:none; border-top:1px solid var(--border);" />
-    <h4 style="margin:0;">Create a New Trip</h4>
-    <form id="form-new-trip" style="display:flex; flex-direction:column; gap:8px;">
-      <div class="field-group">
-        <label for="new-trip-name">Trip Title *</label>
-        <input id="new-trip-name" class="input-full" required placeholder="e.g. Bali & Nusa Penida 2027" />
-      </div>
-      <div style="display:grid; grid-template-columns:2fr 1fr; gap:8px;">
-        <div class="field-group">
-          <label for="new-trip-dest">Destination *</label>
-          <input id="new-trip-dest" class="input-full" required placeholder="Bali, Indonesia" />
-        </div>
-        <div class="field-group">
-          <label for="new-trip-days">Days</label>
-          <input id="new-trip-days" class="input-full mono" type="number" min="1" max="21" value="5" />
-        </div>
-      </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-        <div class="field-group">
-          <label for="new-trip-start">Start Date</label>
-          <input id="new-trip-start" class="input-full" type="date" value="2027-03-10" />
-        </div>
-        <div class="field-group">
-          <label for="new-trip-currency">Currency</label>
-          <input id="new-trip-currency" class="input-full mono" value="IDR" />
-        </div>
-      </div>
-      <div class="ai-actions-row">
-        <button class="btn btn-primary" type="submit">✓ Create Starter Trip</button>
-        <button id="btn-modal-ai-new-trip" class="btn btn-soft" type="button">✨ Generate Full Trip via Phone AI</button>
-      </div>
-    </form>
-  `);
-}
-
-function openEditBookingModal(bookingId) {
-  const trip = getRawActiveTrip();
-  const b = (trip.bookings || []).find((x) => x.id === bookingId);
-  if (!b) return;
-  if (uiState.locked && b.status === 'Confirmed') {
-    prefs.activeTab = 'bookings';
-    savePrefs();
-    renderActiveTab();
-    showToast('Unlock with Trip PIN (1224) first to edit confirmed PNRs.');
-    document.getElementById('input-trip-pin')?.focus();
-    return;
-  }
-  openModal(`Update Booking: ${b.service}`, `
-    <form id="form-edit-booking" data-id="${esc(b.id)}" style="display:flex; flex-direction:column; gap:10px;">
-      <div class="field-group">
-        <label for="bk-service">Property / Airline</label>
-        <input id="bk-service" class="input-full" required value="${esc(b.service)}" />
-      </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-        <div class="field-group">
-          <label for="bk-status">Status</label>
-          <select id="bk-status" class="input-full">
-            <option value="Confirmed" ${b.status === 'Confirmed' ? 'selected' : ''}>Confirmed</option>
-            <option value="Action Needed" ${b.status === 'Action Needed' ? 'selected' : ''}>Action Needed</option>
-            <option value="Cancelled & Refunded" ${b.status === 'Cancelled & Refunded' ? 'selected' : ''}>Cancelled &amp; Refunded</option>
-          </select>
-        </div>
-        <div class="field-group">
-          <label for="bk-amount">Amount</label>
-          <input id="bk-amount" class="input-full" value="${esc(b.amount || '')}" />
-        </div>
-      </div>
-      <div class="field-group">
-        <label for="bk-code">Confirmation / PNR / PIN</label>
-        <input id="bk-code" class="input-full mono" required value="${esc(b.code || '')}" placeholder="e.g. Booking #98421 / PIN 4410" />
-      </div>
-      <div class="field-group">
-        <label for="bk-details">Room / Check-in / Notes</label>
-        <textarea id="bk-details" class="textarea-full" style="min-height:70px; font-family:var(--font-sans);">${esc(b.details || '')}</textarea>
-      </div>
-      <button class="btn btn-primary" type="submit">✓ Save &amp; Sync Booking</button>
-    </form>
-  `);
-}
-
-function openChefFullscreenModal() {
-  const trip = getActiveTrip();
-  const chefCards = trip.chefCards || [];
-  const activeChef = chefCards.find((c) => c.id === prefs.chefMode) || chefCards[0];
-  if (!activeChef) return;
-  openModal('Show to Kitchen Staff', `
-    <div class="chef-card-box" style="margin-top:0; padding:22px;">
-      <div class="chef-thai-head" style="font-size:26px;">${esc(activeChef.headline)}</div>
-      <ul class="chef-thai-list" style="font-size:19px;">
-        ${(activeChef.rulesThai || []).map((r) => `<li>${esc(r)}</li>`).join('')}
-      </ul>
-      <div class="chef-eng" style="font-size:14px;">${esc(activeChef.englishSummary)}</div>
-    </div>
-  `);
-}
-
-// ---------------- Event Handling ----------------
-function bindEvents() {
-  // Tab switching (Desktop + Bottom mobile)
-  document.addEventListener('click', (e) => {
-    const tabBtn = e.target.closest('[data-tab]');
-    if (tabBtn && tabBtn.dataset.tab) {
-      prefs.activeTab = tabBtn.dataset.tab;
-      savePrefs();
-      renderActiveTab();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-
-    const phaseBtn = e.target.closest('[data-phase]');
-    if (phaseBtn) {
-      prefs.phaseFilter = phaseBtn.dataset.phase;
-      savePrefs();
-      renderBoardView();
-      return;
-    }
-
-    const prioBtn = e.target.closest('#pool-priority-chips [data-prio]');
-    if (prioBtn) {
-      prefs.poolPrioFilter = prioBtn.dataset.prio;
-      savePrefs();
-      renderBoardView();
-      return;
-    }
-
-    // Whole-cell tap during Swap Mode in 3-Col Matrix
-    if (uiState.swapSource && !e.target.closest('[data-action="toggle-done"]') && !e.target.closest('[data-action="swap-day"]') && !e.target.closest('[data-action="smart-suggest"]')) {
-      const cell = e.target.closest('.matrix-cell[data-day][data-win]');
-      if (cell && cell.dataset.slotId) {
-        handleSwapClick({
-          type: 'day',
-          day: Number(cell.dataset.day),
-          window: cell.dataset.win,
-          slotId: cell.dataset.slotId
-        });
-        return;
-      }
-    }
-
-    const actBtn = e.target.closest('[data-action]');
-    if (!actBtn) return;
-    const action = actBtn.dataset.action;
-
-    if (action === 'toggle-done') {
-      const slotId = actBtn.dataset.slotId;
-      mutateActiveTrip((t) => toggleSlotDone(t, slotId, { actor: prefs.actor }));
-      showToast(`Updated by ${prefs.actor}`);
-    } else if (action === 'set-feedback') {
-      const slotId = actBtn.dataset.slotId;
-      const fb = actBtn.dataset.fb;
-      mutateActiveTrip((t) => setSlotFeedback(t, slotId, fb, { actor: prefs.actor }));
-    } else if (action === 'swap-day') {
-      const day = Number(actBtn.dataset.day);
-      const win = actBtn.dataset.win;
-      const slotId = actBtn.dataset.slotId;
-      handleSwapClick({ type: 'day', day, window: win, slotId });
-    } else if (action === 'swap-pool') {
-      const slotId = actBtn.dataset.slotId;
-      handleSwapClick({ type: 'pool', slotId });
-    } else if (action === 'inspect-slot') {
-      openSlotDetailModal(
-        actBtn.dataset.slotId,
-        actBtn.dataset.day ? Number(actBtn.dataset.day) : null,
-        actBtn.dataset.win || null
-      );
-    } else if (action === 'toggle-collapse-day') {
-      const d = Number(actBtn.dataset.day);
-      if (uiState.collapsedDays.has(d)) uiState.collapsedDays.delete(d);
-      else uiState.collapsedDays.add(d);
-      renderDaysView();
-    } else if (action === 'jump-day') {
-      const d = Number(actBtn.dataset.day);
-      uiState.collapsedDays.delete(d);
-      renderDaysView();
-      document.getElementById(`day-card-${d}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } else if (action === 'ai-day') {
-      prefs.aiDayNum = Number(actBtn.dataset.day || 1);
-      prefs.aiPreset = 'rain_heat';
-      prefs.activeTab = 'os';
-      savePrefs();
-      renderActiveTab();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else if (action === 'ai-preset' || action === 'select-ai-preset') {
-      prefs.aiPreset = actBtn.dataset.preset || 'rain_heat';
-      prefs.activeTab = 'os';
-      savePrefs();
-      renderActiveTab();
-    } else if (action === 'copy-text') {
-      copyText(actBtn.dataset.text || '', 'Copied code to clipboard!');
-    } else if (action === 'edit-booking') {
-      openEditBookingModal(actBtn.dataset.id);
-    } else if (action === 'chef-mode') {
-      prefs.chefMode = actBtn.dataset.mode;
-      savePrefs();
-      renderVegAndKitView();
-    } else if (action === 'chef-fullscreen') {
-      openChefFullscreenModal();
-    } else if (action === 'conv-preset') {
-      updateCurrencyInputs('thb', Number(actBtn.dataset.thb), true);
-    } else if (action === 'go-tab') {
-      prefs.activeTab = actBtn.dataset.tab;
-      savePrefs();
-      renderActiveTab();
-    } else if (action === 'switch-trip' || action === 'switch-trip-modal') {
-      const id = actBtn.dataset.id;
-      if (workspace.trips[id]) {
-        workspace.activeTripId = id;
-        uiState.swapSource = null;
-        saveWorkspaceLocal();
-        closeModal();
-        renderAll();
-        showToast(`Switched to ${workspace.trips[id].name}`);
-      }
-    }
-  });
-
-  // Top bar & controls
-  document.getElementById('btn-actor-toggle').addEventListener('click', () => {
-    const trip = getActiveTrip();
-    const list = trip.travelers && trip.travelers.length >= 2 ? trip.travelers : ['Karan', 'Radhika'];
-    const nextIdx = (list.indexOf(prefs.actor) + 1) % list.length;
-    prefs.actor = list[nextIdx];
-    savePrefs();
-    renderTopBar();
-    showToast(`Editing as ${prefs.actor}`);
-  });
-
-  document.getElementById('btn-theme-toggle').addEventListener('click', () => {
-    prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark';
-    savePrefs();
-    renderTopBar();
-  });
-
-  document.getElementById('btn-sync-pill').addEventListener('click', () => {
-    if (uiState.locked) {
-      prefs.activeTab = 'bookings';
-      savePrefs();
-      renderActiveTab();
-      showToast('Enter Trip PIN (1224) to unlock & sync');
-    } else {
-      pullRemoteWorkspace().then(() => showToast('Synced with cloud KV'));
-    }
-  });
-
-  document.getElementById('btn-trip-switcher').addEventListener('click', openTripSwitcherModal);
-  document.getElementById('btn-new-trip-top').addEventListener('click', openTripSwitcherModal);
-
-  document.getElementById('btn-cancel-swap').addEventListener('click', () => {
-    uiState.swapSource = null;
-    renderAll();
-  });
-
-  document.getElementById('chk-move-veg').addEventListener('change', (e) => {
-    uiState.moveVegWithSwap = e.target.checked;
-  });
-
-  document.getElementById('select-sim-day').addEventListener('change', (e) => {
-    prefs.simDay = e.target.value;
-    savePrefs();
-    renderNowStrip();
-  });
-
-  document.getElementById('btn-now-ai').addEventListener('click', () => {
-    if (prefs.simDay !== 'live') prefs.aiDayNum = Number(prefs.simDay);
-    prefs.activeTab = 'os';
-    savePrefs();
-    renderActiveTab();
-  });
-
-  document.getElementById('btn-mode-matrix').addEventListener('click', () => {
-    prefs.boardMode = 'matrix';
-    savePrefs();
-    renderBoardView();
-  });
-
-  document.getElementById('btn-mode-cards').addEventListener('click', () => {
-    prefs.boardMode = 'cards';
-    savePrefs();
-    renderBoardView();
-  });
-
-  document.getElementById('btn-toggle-routes').addEventListener('click', () => {
-    prefs.showRoutes = !prefs.showRoutes;
-    savePrefs();
-    renderBoardView();
-    if (prefs.activeTab === 'days') renderDaysView();
-  });
-
-  document.getElementById('btn-toggle-hide-done').addEventListener('click', () => {
-    prefs.hideDone = !prefs.hideDone;
-    savePrefs();
-    renderBoardView();
-  });
-
-  document.getElementById('btn-open-add-modal').addEventListener('click', openAddCustomSlotModal);
-
-  document.getElementById('btn-expand-all-days').addEventListener('click', () => {
-    uiState.collapsedDays.clear();
-    renderDaysView();
-  });
-
-  document.getElementById('btn-collapse-done-days').addEventListener('click', () => {
-    const trip = getActiveTrip();
-    for (const d of Object.keys(trip.daySchedule || {}).map(Number)) {
-      if (WINDOWS.every((w) => trip.slotsById?.[trip.daySchedule[d][w]]?.done)) {
-        uiState.collapsedDays.add(d);
-      }
-    }
-    renderDaysView();
-  });
-
-  // Modal backdrop & buttons
-  document.getElementById('btn-close-modal').addEventListener('click', closeModal);
-  document.getElementById('modal-backdrop').addEventListener('click', (e) => {
-    if (e.target.id === 'modal-backdrop') closeModal();
-  });
-
-  // Delegated dynamic click/submit/input inside tabs & modals
-  document.addEventListener('click', async (e) => {
-    const id = e.target.id;
-    if (id === 'btn-lock-pin') {
-      prefs.pin = '';
-      uiState.locked = true;
-      savePrefs();
-      pullRemoteWorkspace();
-    } else if (id === 'modal-save-note') {
-      const slotId = e.target.dataset.slotId;
-      const val = document.getElementById('modal-slot-notes')?.value || '';
-      mutateActiveTrip((t) => updateSlotNotes(t, slotId, val, { actor: prefs.actor }));
-      closeModal();
-      showToast('Note saved & queued for sync');
-    } else if (id === 'modal-toggle-done') {
-      const slotId = e.target.dataset.slotId;
-      mutateActiveTrip((t) => toggleSlotDone(t, slotId, { actor: prefs.actor }));
-      closeModal();
-    } else if (id === 'btn-modal-ai-new-trip') {
-      prefs.aiPreset = 'new_trip';
-      prefs.activeTab = 'os';
-      savePrefs();
-      closeModal();
-      renderActiveTab();
-    } else if (id === 'btn-share-phone-ai') {
-      const text = document.getElementById('ai-prompt-preview')?.value || uiState.lastCompiledPrompt;
-      if (navigator.share) {
-        try {
-          await navigator.share({ title: `${getActiveTrip().name} — Travel OS Prompt`, text });
-          showToast('Shared to Phone AI!');
-          return;
-        } catch (err) {
-          if (err?.name === 'AbortError') return;
-        }
-      }
-      await copyText(text, 'Smart Prompt copied! Paste directly into ChatGPT, Gemini, or Claude.');
-    } else if (id === 'btn-copy-phone-ai') {
-      const text = document.getElementById('ai-prompt-preview')?.value || uiState.lastCompiledPrompt;
-      copyText(text, 'Smart Prompt copied! Paste into your Phone AI app.');
-    } else if (id === 'btn-preview-ai-import') {
-      const raw = document.getElementById('ai-paste-input')?.value || '';
-      try {
-        uiState.pendingAiPreview = parseAiImportPayload(raw);
-        renderOsView();
-      } catch (err) {
-        showToast(err.message);
-      }
-    } else if (id === 'btn-confirm-ai-import') {
-      const prev = uiState.pendingAiPreview;
-      if (!prev) return;
-      if (prev.kind === 'new_trip') {
-        workspace.trips[prev.trip.id] = prev.trip;
-        workspace.activeTripId = prev.trip.id;
-        uiState.pendingAiPreview = null;
-        renderAll();
-        schedulePush();
-        showToast(`Created "${prev.trip.name}"!`);
-      } else if (prev.kind === 'patch') {
-        mutateActiveTrip((t) => applyAiPatchToTrip(t, prev, { actor: prefs.actor }));
-        uiState.pendingAiPreview = null;
-        renderOsView();
-        showToast('Applied AI itinerary patch!');
-      } else if (prev.kind === 'workspace_backup') {
-        workspace = mergeWorkspaceState(workspace, prev.workspace);
-        uiState.pendingAiPreview = null;
-        renderAll();
-        schedulePush();
-        showToast('Merged workspace backup!');
-      }
-    } else if (id === 'btn-discard-ai-import') {
-      uiState.pendingAiPreview = null;
-      renderOsView();
-    } else if (id === 'btn-create-trip-os') {
-      openTripSwitcherModal();
-    } else if (id === 'btn-export-csv') {
-      const trip = getActiveTrip();
-      const csv = exportTripToCsv(trip);
-      downloadFile(`${trip.id}.csv`, csv, 'text/csv;charset=utf-8');
-      showToast(uiState.locked ? 'Exported CSV (PNRs masked — unlock PIN 1224 for full codes)' : 'Exported Google-Sheets CSV!');
-    } else if (id === 'btn-export-json') {
-      const payload = uiState.locked ? maskWorkspaceForPin(workspace, '').workspace : workspace;
-      const json = JSON.stringify(payload, null, 2);
-      downloadFile(`travel-os-backup.json`, json, 'application/json');
-      showToast(uiState.locked ? 'Exported JSON (PNRs masked — unlock PIN 1224 for full codes)' : 'Exported full multi-trip backup!');
-    } else if (id === 'btn-change-pin') {
-      const nextPin = prompt('Enter new Trip PIN (min 4 digits/chars):', prefs.pin || '1224');
-      if (nextPin && nextPin.trim().length >= 4) {
-        const cleanPin = nextPin.trim();
-        pushWorkspaceNow({ action: 'update_pin', newPin: cleanPin }).then(() => {
-          prefs.pin = cleanPin;
-          savePrefs();
-          showToast('Trip PIN updated!');
-        });
-      }
-    } else if (id === 'btn-reset-krabi') {
-      if (confirm('Reset Krabi 2026 to the original verified Google Sheet defaults?')) {
-        workspace.trips['krabi-2026'] = createKrabi2026Trip();
-        workspace.activeTripId = 'krabi-2026';
-        renderAll();
-        pushWorkspaceNow({ action: 'reset_krabi' });
-        showToast('Krabi reset to Sheet defaults');
-      }
-    }
-  });
-
-  document.addEventListener('submit', async (e) => {
-    if (e.target.id === 'form-unlock-pin') {
-      e.preventDefault();
-      const pinVal = document.getElementById('input-trip-pin')?.value?.trim() || '';
-      if (!pinVal) return;
-      prefs.pin = pinVal;
-      savePrefs();
-      let unlockedData = null;
-      let serverResponded = false;
-      try {
-        const res = await fetch(`/api/sync?pin=${encodeURIComponent(pinVal)}`, {
-          headers: { 'x-travel-pin': pinVal },
-          cache: 'no-store'
-        });
-        if (res.ok) {
-          unlockedData = await res.json();
-          serverResponded = true;
-        }
-      } catch (err) {
-        console.warn('[TravelOS] unlock fetch failed:', err?.message || err);
-        uiState.syncStatus = 'offline';
-      }
-
-      if (serverResponded && unlockedData) {
-        if (unlockedData.ok && !unlockedData.locked) {
-          const hadPending = uiState.pendingSync;
-          workspace = mergeWorkspaceState(unlockedData.workspace, hadPending ? workspace : null);
-          workspace.revision = unlockedData.revision;
-          uiState.locked = false;
-          uiState.syncStatus = 'live';
-          saveWorkspaceLocal();
-          renderAll();
-          showToast('PNRs unlocked & cloud sync ready!');
-          if (hadPending) pushWorkspaceNow();
-          return;
-        }
-        showToast('Incorrect Trip PIN. Try 1224.');
-        return;
-      }
-
-      // Offline local unlock fallback (only when server unreachable)
-      if (pinVal === (workspace.passcode || '1224')) {
-        uiState.locked = false;
-        renderAll();
-        showToast('Unlocked offline!');
-      } else {
-        showToast('Incorrect PIN (default: 1224)');
-      }
-    } else if (e.target.id === 'form-add-custom') {
-      e.preventDefault();
-      const targetVal = document.getElementById('add-target-day').value;
-      mutateActiveTrip((t) =>
-        addCustomSlot(t, {
-          targetDay: targetVal === 'POOL' ? null : Number(targetVal),
-          targetWindow: document.getElementById('add-window').value,
-          recommendedWindow: document.getElementById('add-window').value,
-          priority: document.getElementById('add-prio').value,
-          title: document.getElementById('add-title').value,
-          timeRange: document.getElementById('add-time').value,
-          zone: document.getElementById('add-zone').value,
-          vegSpot: document.getElementById('add-veg-spot').value,
-          vegDishes: document.getElementById('add-veg-dishes').value
-        }, { actor: prefs.actor })
-      );
-      closeModal();
-      showToast('Added custom activity + veg pairing!');
-    } else if (e.target.id === 'form-new-trip') {
-      e.preventDefault();
-      const name = document.getElementById('new-trip-name').value.trim();
-      const dest = document.getElementById('new-trip-dest').value.trim();
-      const daysCount = Math.max(1, Math.min(21, Number(document.getElementById('new-trip-days').value || 5)));
-      const startDate = document.getElementById('new-trip-start').value;
-      const currency = document.getElementById('new-trip-currency').value.trim() || 'USD';
-      const starterDays = Array.from({ length: daysCount }, (_, i) => ({
-        day: i + 1,
-        dateLabel: `Day ${i + 1}`,
-        hotelSummary: `${dest} Base Stay`,
-        routeLoop: `${dest} Day ${i + 1} Loop`,
-        slots: {
-          AM: { title: `Sunrise / Morning Exploration (${dest})`, zone: dest, vegSpot: 'Local Veg Breakfast Cafe', priority: '1·MUST' },
-          MID: { title: `Midday Heat Break: AC Cafe & Room Rest`, zone: `${dest} Indoors`, vegSpot: 'Shaded Specialty Cafe', priority: '2·HIGH' },
-          PM: { title: `Sunset Walk & Local Evening Market`, zone: dest, vegSpot: 'Local Vegetarian Dinner Spot', priority: '1·MUST' }
-        }
-      }));
-      const tripObj = hydrateTripFromCompactSchema({
-        name,
-        destination: dest,
-        flag: '✈️',
-        startDate,
-        currency,
-        travelers: ['Karan', 'Radhika'],
-        days: starterDays,
-        pool: [
-          { title: `${dest} Backup Culinary Tour / Cooking Class`, zone: dest, vegSpot: 'Organic Garden Kitchen', priority: '1·MUST', recommendedWindow: 'PM' }
-        ]
-      });
-      workspace.trips[tripObj.id] = tripObj;
-      workspace.activeTripId = tripObj.id;
-      saveWorkspaceLocal();
-      closeModal();
-      renderAll();
-      schedulePush();
-      showToast(`Created trip "${name}"!`);
-    } else if (e.target.id === 'form-edit-booking') {
-      e.preventDefault();
-      const id = e.target.dataset.id;
-      mutateActiveTrip((t) =>
-        upsertBooking(t, {
-          id,
-          service: document.getElementById('bk-service').value.trim(),
-          status: document.getElementById('bk-status').value,
-          amount: document.getElementById('bk-amount').value.trim(),
-          code: document.getElementById('bk-code').value.trim(),
-          details: document.getElementById('bk-details').value.trim()
-        }, { actor: prefs.actor })
-      );
-      closeModal();
-      showToast('Booking updated & synced!');
-    }
-  });
-
-  document.addEventListener('change', (e) => {
-    if (e.target.id === 'ai-day-select') {
-      prefs.aiDayNum = Number(e.target.value || 1);
-      savePrefs();
-      renderOsView();
-    }
-  });
-
-  document.addEventListener('input', (e) => {
-    if (e.target.id === 'conv-thb') updateCurrencyInputs('thb', Number(e.target.value));
-    else if (e.target.id === 'conv-aed') updateCurrencyInputs('aed', Number(e.target.value));
-    else if (e.target.id === 'conv-inr') updateCurrencyInputs('inr', Number(e.target.value));
-    else if (e.target.id === 'rate-thb-aed' || e.target.id === 'rate-inr-thb') {
-      // Per-currency rate persistence is handled in bindV2Events()
-    } else if (e.target.id === 'ai-new-dest' || e.target.id === 'ai-new-days') {
-      if (e.target.id === 'ai-new-dest') prefs.aiNewDest = e.target.value;
-      else prefs.aiNewDays = Number(e.target.value || 7);
-      savePrefs();
-      const trip = getActiveTrip();
-      const dna = computeTravelDna(workspace.trips, trip.id);
-      const compiled = buildPhoneAiPrompt(trip, dna, prefs.aiPreset, {
-        dayNum: prefs.aiDayNum,
-        newDestination: prefs.aiNewDest,
-        newDays: prefs.aiNewDays
-      });
-      uiState.lastCompiledPrompt = compiled;
-      const previewEl = document.getElementById('ai-prompt-preview');
-      if (previewEl) previewEl.value = compiled;
-    }
-  });
-
-  window.addEventListener('storage', (ev) => {
-    if (ev.key === STORAGE_KEY && ev.newValue) {
-      try {
-        const parsed = JSON.parse(ev.newValue);
-        if (parsed && parsed.trips) {
-          workspace = mergeWorkspaceState(workspace, parsed);
-          workspace.revision = Math.max(workspace.revision || 1, parsed.revision || 1);
-          renderAll();
-        }
-      } catch {}
-    }
-  });
-  window.addEventListener('online', () => {
-    uiState.syncStatus = 'syncing';
-    updateSyncPill();
-    pullRemoteWorkspace();
-    showToast('Back online — syncing changes!');
-  });
-  window.addEventListener('offline', () => {
-    uiState.syncStatus = 'offline';
-    updateSyncPill();
-    showToast('Offline mode active — edits saved safely on device');
-  });
-}
-
-function handleSwapClick(ref) {
-  if (!uiState.swapSource) {
-    uiState.swapSource = ref;
-    renderSwapBanner();
-    renderActiveTab();
-    return;
-  }
-  if (uiState.swapSource.slotId === ref.slotId) {
-    uiState.swapSource = null;
-    renderSwapBanner();
-    renderActiveTab();
-    return;
-  }
-  const src = uiState.swapSource;
-  uiState.swapSource = null;
-  mutateActiveTrip((t) => swapTripSlots(t, src, ref, {
-    moveVeg: uiState.moveVegWithSwap,
-    actor: prefs.actor
-  }));
-  showToast(uiState.moveVegWithSwap ? 'Swapped activities + paired veg dishes!' : 'Swapped activities (kept veg meals in place)!');
-}
-
-function updateCurrencyInputs(source, val, forceUpdateSource = false) {
-  if (!Number.isFinite(val)) return;
-  const activeTrip = getActiveTrip();
-  const cfg = getTripRateConfig(activeTrip);
-  const rateAedEl = document.getElementById('rate-thb-aed');
-  const rateInrEl = document.getElementById('rate-inr-thb');
-  const localPerAed = Number(rateAedEl?.value || cfg.perAed || 1);
-  const inrPer100Local = Number(rateInrEl?.value || cfg.inrPer100 || 248);
-
-  let localAmt = Number(val || 0);
-  if (source === 'aed') localAmt = localAmt * localPerAed;
-  else if (source === 'inr') localAmt = inrPer100Local > 0 ? (localAmt / inrPer100Local) * 100 : localAmt;
-
-  const thbEl = document.getElementById('conv-thb');
-  const aedEl = document.getElementById('conv-aed');
-  const inrEl = document.getElementById('conv-inr');
-  const decimals = localPerAed < 2 ? 2 : 0;
-  if (thbEl && (source !== 'thb' || forceUpdateSource)) thbEl.value = localAmt.toFixed(decimals);
-  if (aedEl && (source !== 'aed' || forceUpdateSource)) aedEl.value = localPerAed > 0 ? (localAmt / localPerAed).toFixed(1) : '0.0';
-  if (inrEl && (source !== 'inr' || forceUpdateSource)) inrEl.value = Math.round((localAmt / 100) * inrPer100Local);
-}
-
-function downloadFile(filename, content, mime) {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-// ---------------- Travel OS v2 Helpers & Views ----------------
-function ensureWorkspaceUpgraded() {
-  if (
-    !workspace ||
-    Number(workspace.schemaVersion || 1) < 3 ||
-    !workspace.trips?.['baku-2027'] ||
-    !workspace.trips?.['antalya-2027'] ||
-    !Array.isArray(workspace.corePackingList) ||
-    !workspace.connectorPermissions ||
-    !workspace.connectedAppsFeed
-  ) {
-    workspace = upgradeWorkspaceSchema(workspace, getSeedTrips());
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
-    } catch {}
-  }
-}
-
-function getTripRateConfig(trip) {
-  const currency = trip?.currency || 'THB';
-  const symbolMap = { THB: '฿', AZN: '₼', TRY: '₺', EUR: '€', USD: '$', GBP: '£', AED: 'د.إ', JPY: '¥' };
-  const presetsMap = {
-    THB: [100, 300, 400, 650, 1000, 2500],
-    AZN: [10, 20, 50, 100, 185, 360],
-    TRY: [100, 300, 500, 1000, 2000, 5000]
-  };
-  const base = trip?.currencyRates || {};
-  const saved = prefs.ratesByCurrency?.[currency] || (currency === 'THB' ? { perAed: prefs.rates?.thbPerAed, inrPer100: prefs.rates?.inrPer100Thb } : {});
-  const perAed = Number(saved.perAed || base.perAed || (currency === 'AZN' ? 0.463 : currency === 'TRY' ? 10.2 : 9.35));
-  const inrPer100 = Number(saved.inrPer100 || base.inrPer100 || (currency === 'AZN' ? 4980 : currency === 'TRY' ? 244 : 248));
-  return {
-    currency,
-    symbol: base.symbol || symbolMap[currency] || currency,
-    perAed,
-    inrPer100,
-    presets: presetsMap[currency] || [50, 100, 250, 500, 1000, 2500],
-    sampleLocal: currency === 'AZN' ? 100 : 1000
-  };
-}
-
-async function commitWorkspaceV2(nextWorkspace, toastMsg = '') {
-  workspace = upgradeWorkspaceSchema(nextWorkspace, getSeedTrips());
-  workspace.revision = Number(workspace.revision || 1) + 1;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
-  } catch {}
-  renderAll();
-  if (toastMsg) showToast(toastMsg);
-
-  if (uiState.locked || !prefs.pin) {
-    uiState.pendingSync = true;
-    uiState.syncStatus = 'pending_pin';
-    updateSyncPill();
-    return;
-  }
-
-  try {
-    uiState.syncStatus = 'syncing';
-    updateSyncPill();
     const res = await fetch('/api/sync', {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-travel-pin': prefs.pin
-      },
-      body: JSON.stringify({ pin: prefs.pin, workspace })
+      cache: 'no-store',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workspace: ws })
     });
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.ok && data.workspace) {
-        workspace = upgradeWorkspaceSchema(data.workspace, getSeedTrips());
-        workspace.revision = data.revision || workspace.revision;
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
-        uiState.pendingSync = false;
-        uiState.syncStatus = 'live';
-        renderAll();
-        return;
-      }
-    }
-    uiState.pendingSync = true;
-    uiState.syncStatus = res.status === 401 ? 'locked' : 'offline';
-    updateSyncPill();
-  } catch {
-    uiState.pendingSync = true;
-    uiState.syncStatus = 'offline';
-    updateSyncPill();
-  }
-}
-
-function renderQuickTripStrip() {
-  const strip = document.getElementById('quick-trip-strip');
-  if (!strip) return;
-  const trips = Object.values(workspace.trips || {});
-  const fmtRange = (s = '', e = '') => {
-    if (!s) return '';
-    try {
-      const sd = new Date(`${s}T00:00:00Z`);
-      const ed = new Date(`${e}T00:00:00Z`);
-      const m1 = sd.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' });
-      const d1 = sd.getUTCDate();
-      const d2 = ed.getUTCDate();
-      return `${d1}–${d2} ${m1}`;
-    } catch {
-      return s;
-    }
-  };
-  strip.innerHTML = [
-    ...trips.map((t) => {
-      const active = t.id === workspace.activeTripId;
-      const shortTitle = String(t.name || t.id).split('&')[0].replace(/\s+202\d$/, '').trim();
-      return `
-        <button class="trip-chip ${active ? 'is-active' : ''}" data-action="switch-quick-trip" data-id="${esc(t.id)}" type="button">
-          <span>${esc(t.flag || '🌍')} ${esc(shortTitle)}</span>
-          <span class="trip-chip-dates">${esc(fmtRange(t.startDate, t.endDate))}</span>
-        </button>
-      `;
-    }),
-    `<button class="trip-chip" data-action="open-new-trip-v2" type="button">+ New Trip</button>`
-  ].join('');
-}
-
-function renderPackView() {
-  const container = document.getElementById('pack-container');
-  if (!container) return;
-  const trip = getActiveTrip();
-  const coreList = Array.isArray(workspace.corePackingList) ? workspace.corePackingList : [];
-  const coreTotal = coreList.length;
-  const corePacked = coreList.filter((i) => i.packed).length;
-  const corePct = coreTotal ? Math.round((corePacked / coreTotal) * 100) : 0;
-
-  const extras = Array.isArray(trip.packingExtras) ? trip.packingExtras : [];
-  const extrasPacked = extras.filter((i) => isExtraPacked(i)).length;
-
-  const todos = Array.isArray(trip.todos) ? trip.todos : [];
-  const sortedTodos = [...todos].sort((a, b) => {
-    if (Boolean(a.done) !== Boolean(b.done)) return a.done ? 1 : -1;
-    const aHigh = a.tag === 'Urgent' || a.priority === 'high';
-    const bHigh = b.tag === 'Urgent' || b.priority === 'high';
-    if (aHigh !== bHigh) return aHigh ? -1 : 1;
-    return 0;
-  });
-  const openTodos = todos.filter((t) => !t.done).length;
-
-  const visibleCore = prefs.packShowUnpackedOnly ? coreList.filter((i) => !i.packed) : coreList;
-  const categories = Array.from(new Set(visibleCore.map((i) => i.category || 'Custom')));
-
-  container.innerHTML = `
-    <div class="kpi-strip">
-      <div class="kpi-tile"><div class="kpi-val">${corePacked}/${coreTotal} (${corePct}%)</div><div class="kpi-lbl">Universal Core Packed</div></div>
-      <div class="kpi-tile"><div class="kpi-val">${extrasPacked}/${extras.length}</div><div class="kpi-lbl">${esc(trip.flag || '')} Trip Extras</div></div>
-      <div class="kpi-tile"><div class="kpi-val">${openTodos}</div><div class="kpi-lbl">Open Action Tasks</div></div>
-      <div class="kpi-tile"><div class="kpi-val">${Object.keys(workspace.trips || {}).length} Trips</div><div class="kpi-lbl">Shared Core Active</div></div>
-    </div>
-
-    <!-- Action Tasks & Deadlines -->
-    <article class="pack-card">
-      <div class="section-head" style="margin-bottom:8px;">
-        <div>
-          <h2 class="section-title">🎯 ${esc(trip.flag || '')} Action Tasks &amp; Deadlines (${openTodos} open)</h2>
-          <p class="section-sub">Urgent hotel overlaps, flights, visas &amp; bookings synced across both phones</p>
-        </div>
-      </div>
-
-      <div class="pack-list">
-        ${sortedTodos.length ? sortedTodos.map((td) => {
-          const label = td.text || td.title || '';
-          const tag = td.tag || (td.priority === 'high' ? 'Urgent' : 'Prep');
-          const isHigh = tag === 'Urgent' || td.priority === 'high';
-          return `
-            <div class="todo-row ${td.done ? 'is-done' : ''} ${isHigh ? 'is-high' : ''}">
-              <button class="pack-check-btn" style="${td.done ? 'background:var(--teal);color:#fff;' : ''}" data-action="toggle-todo" data-id="${esc(td.id)}" type="button" aria-label="Toggle task">${td.done ? '✓' : ''}</button>
-              <div class="pack-body" data-action="toggle-todo" data-id="${esc(td.id)}">
-                <div class="todo-title">${esc(label)}</div>
-                <div class="todo-badges">
-                  ${isHigh ? `<span class="pill-prio-high">⚠️ ${esc(tag)}</span>` : `<span class="win-pill">${esc(tag)}</span>`}
-                  ${td.owner ? `<span class="prio-dot prio-nice">👤 ${esc(td.owner)}</span>` : ''}
-                  ${td.due ? `<span class="prio-dot prio-opt">📅 ${esc(td.due)}</span>` : ''}
-                  ${td.done && td.doneBy ? `<span class="prio-dot prio-high">✓ ${esc(td.doneBy)}</span>` : ''}
-                </div>
-              </div>
-              <button class="mini-btn" data-action="delete-todo" data-id="${esc(td.id)}" type="button" title="Delete task">✕</button>
-            </div>
-          `;
-        }).join('') : `<div style="font-size:12.5px; color:var(--text-muted);">No tasks yet for this trip — add one below.</div>`}
-      </div>
-
-      <form id="form-add-todo" class="inline-form">
-        <input id="input-todo-text" class="input-sm" type="text" required placeholder="Add action task (e.g. Confirm airport pickup)..." />
-        <select id="select-todo-tag" class="input-sm" style="flex:0 0 110px;">
-          <option value="Prep">Prep</option>
-          <option value="Urgent">Urgent</option>
-          <option value="Hotel">Hotel</option>
-          <option value="Flight">Flight</option>
-          <option value="Visa">Visa</option>
-        </select>
-        <button class="btn btn-sm btn-primary" type="submit">+ Add Task</button>
-      </form>
-    </article>
-
-    <!-- Shared Universal Core Packing List -->
-    <article class="pack-card">
-      <div class="section-head" style="margin-bottom:4px;">
-        <div>
-          <h2 class="section-title">🧳 Universal Core Packing List <span class="count-pill">${corePacked}/${coreTotal}</span></h2>
-          <p class="section-sub">Common checklist shared across Krabi, Baku, Antalya &amp; every future trip — tap to check &amp; strike off</p>
-        </div>
-        <div class="slot-cta-group">
-          <button class="chip-toggle ${prefs.packShowUnpackedOnly ? 'is-on' : ''}" data-action="toggle-pack-unpacked" type="button">
-            ${prefs.packShowUnpackedOnly ? 'Showing Unpacked' : 'Unpacked Only'}
-          </button>
-          <button class="btn btn-sm btn-ghost" data-action="reset-core-ticks" type="button" title="Untick all core items when starting your next trip">↺ Reset Ticks</button>
-        </div>
-      </div>
-
-      <div class="pack-progress-bar">
-        <div class="pack-progress-fill" style="width:${corePct}%;"></div>
-      </div>
-
-      ${categories.length ? categories.map((cat) => {
-        const items = visibleCore.filter((i) => (i.category || 'Custom') === cat);
-        return `
-          <div class="pack-cat-head">
-            <span>${esc(cat)}</span>
-            <span>${items.filter((i) => i.packed).length}/${items.length}</span>
-          </div>
-          <div class="pack-list">
-            ${items.map((item) => `
-              <div class="pack-row ${item.packed ? 'is-packed' : ''}">
-                <button class="pack-check-btn" data-action="toggle-core-pack" data-id="${esc(item.id)}" type="button" aria-label="Toggle packed">${item.packed ? '✓' : ''}</button>
-                <div class="pack-body" data-action="toggle-core-pack" data-id="${esc(item.id)}">
-                  <div class="pack-text">${esc(item.text)}</div>
-                  ${item.packed && item.updatedBy ? `<div class="pack-meta">Packed by ${esc(item.updatedBy)}</div>` : ''}
-                </div>
-                <button class="mini-btn" data-action="delete-core-pack" data-id="${esc(item.id)}" type="button" title="Remove from universal core">✕</button>
-              </div>
-            `).join('')}
-          </div>
-        `;
-      }).join('') : `<div style="font-size:13px; color:var(--primary); font-weight:600; padding:8px 0;">🎉 Every universal core item is packed!</div>`}
-
-      <form id="form-add-core-pack" class="inline-form">
-        <input id="input-core-pack-text" class="input-sm" type="text" required placeholder="Add reusable core item across all future trips..." />
-        <select id="select-core-pack-cat" class="input-sm" style="flex:0 0 140px;">
-          <option value="Docs & Money">Docs &amp; Money</option>
-          <option value="Tech & Power">Tech &amp; Power</option>
-          <option value="Wardrobe">Wardrobe</option>
-          <option value="Toiletries & Meds">Toiletries &amp; Meds</option>
-          <option value="Veg & Daypack">Veg &amp; Daypack</option>
-          <option value="Custom">Custom</option>
-        </select>
-        <button class="btn btn-sm btn-primary" type="submit">+ Add to Core</button>
-      </form>
-    </article>
-
-    <!-- Destination-Specific Packing Add-Ons -->
-    <article class="pack-card">
-      <h2 class="section-title">${esc(trip.flag || '🌍')} ${esc(trip.name)} Add-Ons (${extrasPacked}/${extras.length})</h2>
-      <p class="section-sub" style="margin-bottom:8px;">Destination-only items layered cleanly on top of your universal core</p>
-      <div class="pack-list">
-        ${extras.length ? extras.map((ex) => `
-          <div class="pack-row ${isExtraPacked(ex) ? 'is-packed' : ''}">
-            <button class="pack-check-btn" data-action="toggle-extra-pack" data-id="${esc(ex.id)}" type="button" aria-label="Toggle extra item">${isExtraPacked(ex) ? '✓' : ''}</button>
-            <div class="pack-body" data-action="toggle-extra-pack" data-id="${esc(ex.id)}">
-              <div class="pack-text">${esc(ex.text)}</div>
-              ${isExtraPacked(ex) && (ex.doneBy || ex.updatedBy) ? `<div class="pack-meta">Packed by ${esc(ex.doneBy || ex.updatedBy)}</div>` : ''}
-            </div>
-          </div>
-        `).join('') : `<div style="font-size:12.5px; color:var(--text-muted);">No destination extras added yet.</div>`}
-      </div>
-      <form id="form-add-extra-pack" class="inline-form">
-        <input id="input-extra-pack-text" class="input-sm" type="text" required placeholder="Add ${esc(trip.destination || 'trip')}-specific item..." />
-        <button class="btn btn-sm btn-soft" type="submit">+ Add Extra</button>
-      </form>
-    </article>
-  `;
-}
-
-function openSmartSuggestModal(slotId, dayNum = null, win = null) {
-  const trip = getActiveTrip();
-  const s = trip.slotsById?.[slotId];
-  if (!s) return;
-
-  let resolvedDay = dayNum;
-  let resolvedWin = win || s.recommendedWindow || 'AM';
-  if (!resolvedDay) {
-    for (const [d, row] of Object.entries(trip.daySchedule || {})) {
-      for (const w of WINDOWS) {
-        if (row?.[w] === slotId) {
-          resolvedDay = Number(d);
-          resolvedWin = w;
-        }
-      }
-    }
-  }
-
-  const suggestions = getSmartSuggestionsForSlot(trip, slotId);
-  uiState.modalSlotSuggestions = { slotId, suggestions };
-
-  const undoBannerHtml = uiState.lastSlotUndo && uiState.lastSlotUndo.tripId === trip.id && uiState.lastSlotUndo.slotId === slotId
-    ? `
-      <div class="undo-bar">
-        <span><strong>Replaced just now</strong> — want the previous activity back?</span>
-        <button class="btn btn-sm btn-primary" data-action="undo-slot-replace" type="button">↺ Undo</button>
-      </div>
-    `
-    : '';
-
-  const locLabel = resolvedDay ? `Day ${resolvedDay} · ${WINDOW_META[resolvedWin]?.label || resolvedWin}` : 'Swap-In Backup Pool';
-
-  openModal(`✨ AI Swap & Edit · ${s.title}`, `
-    ${undoBannerHtml}
-    <div style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">
-      <span class="win-pill">${esc(locLabel)}</span> · Current Veg: <strong>🥗 ${esc(s.vegSpot || 'Custom')}</strong>
-    </div>
-
-    <h4 style="margin:4px 0 4px;">⚡ 1-Click Smart Replacements (Swap Pool + Local Picks)</h4>
-    <div class="suggestion-list">
-      ${suggestions.map((sug, idx) => `
-        <div class="suggestion-card">
-          <div class="suggestion-head">
-            <div class="suggestion-title">${esc(sug.title)}</div>
-            <span class="suggestion-source">${sug.source === 'pool' ? '⇄ From Swap Pool' : '✨ AI Local Pick'}</span>
-          </div>
-          <div class="suggestion-why">${esc(sug.why || sug.details || '')}</div>
-          <div class="suggestion-meta">
-            <span>📍 ${esc(sug.zone || sug.area || '')}</span>
-            <span>🥗 ${esc(sug.vegSpot || sug.vegTag || '')}</span>
-            ${sug.cashAlert ? `<span>💵 ${esc(sug.cashAlert)}</span>` : ''}
-          </div>
-          <div class="slot-cta-group" style="margin-top:4px;">
-            <button class="btn btn-sm btn-primary" data-action="apply-smart-suggestion" data-slot-id="${esc(slotId)}" data-sug-idx="${idx}" type="button">⚡ Replace With This</button>
-          </div>
-        </div>
-      `).join('')}
-    </div>
-
-    <hr style="border:none; border-top:1px solid var(--border); margin:14px 0;" />
-
-    <h4 style="margin:0 0 8px;">✏️ Modify This Slot Directly</h4>
-    <form id="form-inline-edit-slot" data-slot-id="${esc(slotId)}" style="display:flex; flex-direction:column; gap:8px;">
-      <div class="field-group">
-        <label for="edit-slot-title">Activity Title *</label>
-        <input id="edit-slot-title" class="input-full" required value="${esc(s.title)}" />
-      </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-        <div class="field-group">
-          <label for="edit-slot-zone">Area / Zone</label>
-          <input id="edit-slot-zone" class="input-full" value="${esc(s.zone || '')}" />
-        </div>
-        <div class="field-group">
-          <label for="edit-slot-time">Time Range</label>
-          <input id="edit-slot-time" class="input-full" value="${esc(s.timeRange || '')}" />
-        </div>
-      </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-        <div class="field-group">
-          <label for="edit-slot-veg">Paired Veg Spot</label>
-          <input id="edit-slot-veg" class="input-full" value="${esc(s.vegSpot || '')}" />
-        </div>
-        <div class="field-group">
-          <label for="edit-slot-cash">Cash / Fee Alert</label>
-          <input id="edit-slot-cash" class="input-full" value="${esc(s.cashAlert || '')}" placeholder="e.g. ฿400 cash" />
-        </div>
-      </div>
-      <div class="field-group">
-        <label for="edit-slot-details">Plan &amp; Notes</label>
-        <textarea id="edit-slot-details" class="textarea-full" style="min-height:66px; font-family:var(--font-sans);">${esc(s.details || s.notes || '')}</textarea>
-      </div>
-      <div class="ai-actions-row">
-        <button class="btn btn-primary" type="submit">✓ Save Slot Changes</button>
-        <button class="btn btn-soft" data-action="ask-phone-ai-for-slot" data-day="${resolvedDay || 1}" type="button">📲 Ask Phone AI</button>
-      </div>
-    </form>
-  `);
-}
-
-async function toggleConnectorPermission(channel, enabled) {
-  ensureWorkspaceUpgraded();
-  const now = Date.now();
-  const next = structuredClone(workspace);
-  next.connectorPermissions = next.connectorPermissions || createDefaultConnectorPermissions(0);
-  if (channel === 'autoSyncOnOpen') {
-    next.connectorPermissions.autoSyncOnOpen = Boolean(enabled);
-    next.connectorPermissions.updatedAt = now;
-  } else {
-    next.connectorPermissions[channel] = {
-      ...(next.connectorPermissions[channel] || { scope: 'readonly' }),
-      enabled: Boolean(enabled),
-      updatedAt: now
-    };
-    next.connectorPermissions.updatedAt = now;
-  }
-
-  await commitWorkspaceV2(
-    next,
-    `${channel === 'autoSyncOnOpen' ? 'Auto-sync on open' : channel.toUpperCase()} ${enabled ? 'enabled (read-only)' : 'revoked'}`
-  );
-
-  if (!uiState.locked && prefs.pin) {
-    try {
-      await fetch('/api/connectors', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-travel-pin': prefs.pin },
-        body: JSON.stringify({
-          action: 'set_permissions',
-          pin: prefs.pin,
-          permissions: { [channel]: Boolean(enabled) }
-        })
-      });
-    } catch {}
-  }
-}
-
-async function syncLiveConnectorsNow() {
-  ensureWorkspaceUpgraded();
-  const perms = workspace.connectorPermissions || {};
-  const enabledList = ['gmail', 'gcalendar', 'gdrive', 'notion'].filter((k) => perms[k]?.enabled);
-  if (!enabledList.length) {
-    showToast('Enable at least one app permission toggle first (e.g. Gmail or Calendar).');
-    return;
-  }
-  if (uiState.locked || !prefs.pin) {
-    showToast('Unlock with Trip PIN (1224) in Bookings/Top bar to run live sync.');
-    return;
-  }
-
-  uiState.connectorBusy = true;
-  renderOsView();
-  try {
-    // First push latest permission flags cleanly
-    await fetch('/api/connectors', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-travel-pin': prefs.pin },
-      body: JSON.stringify({
-        action: 'set_permissions',
-        pin: prefs.pin,
-        permissions: {
-          gmail: Boolean(perms.gmail?.enabled),
-          gcalendar: Boolean(perms.gcalendar?.enabled),
-          gdrive: Boolean(perms.gdrive?.enabled),
-          notion: Boolean(perms.notion?.enabled)
-        }
-      })
-    });
-
-    const res = await fetch('/api/connectors', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-travel-pin': prefs.pin },
-      body: JSON.stringify({ action: 'sync_live', pin: prefs.pin })
-    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    if (!res.ok || !data?.ok) {
-      showToast(data?.error || 'Live sync failed.');
-    } else if (data.workspace) {
-      workspace = upgradeWorkspaceSchema(data.workspace, getSeedTrips());
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
-      showToast(`Synced read-only: ${enabledList.join(', ')}`);
-      renderAll();
-    }
+    if (!data.ok) throw new Error(data.error || 'sync failed');
+    const stillNeeds = adoptRemote(data.workspace, data.revision);
+    if (dirtyGen === sentGen && !stillNeeds) dirtyGen = 0;
+    save();
+    ui.sync = 'ok';
+    softRender();
+    if (dirtyGen) schedulePush(300);
   } catch {
-    showToast('Offline — showing last cached connected feed.');
+    ui.sync = 'off';
+    schedulePush(5000);
   } finally {
-    uiState.connectorBusy = false;
-    if (prefs.activeTab === 'os') renderOsView();
+    ui.inFlight = false;
+    renderSync();
   }
 }
 
-async function handleParseVoucherSubmit(rawText, selectedTripId) {
-  const clean = String(rawText || '').trim();
-  if (!clean) {
-    showToast('Paste a confirmation email or voucher snippet first.');
+async function pull(full = false) {
+  if (ui.inFlight) return;
+  try {
+    const url = full || !rev ? '/api/sync' : `/api/events?sinceRev=${rev}`;
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data.ok) throw new Error('bad');
+    if (data.workspace && !ui.inFlight) {
+      const needsPush = adoptRemote(data.workspace, data.revision);
+      softRender();
+      if (needsPush || dirtyGen) schedulePush(100);
+    } else {
+      ui.lastSyncAt = Date.now();
+      if (dirtyGen) schedulePush(100);
+    }
+    ui.sync = dirtyGen ? 'wait' : 'ok';
+  } catch {
+    ui.sync = 'off';
+  }
+  renderSync();
+}
+
+function startSync() {
+  pull(true);
+  setInterval(() => { if (!document.hidden) pull(); }, POLL_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(true); });
+  window.addEventListener('online', () => pull(true));
+  window.addEventListener('offline', () => { ui.sync = 'off'; renderSync(); });
+}
+
+function renderSync() {
+  const dot = $('#sync-dot');
+  const lbl = $('#sync-label');
+  dot.className = 'sync-dot';
+  if (ui.sync === 'off') {
+    dot.classList.add(dirtyGen ? 'is-wait' : 'is-off');
+    lbl.textContent = dirtyGen ? 'Offline · saved on phone' : 'Offline';
+  } else if (ui.sync === 'busy' || ui.inFlight) {
+    dot.classList.add('is-busy');
+    lbl.textContent = 'Syncing';
+  } else if (dirtyGen) {
+    dot.classList.add('is-wait');
+    lbl.textContent = 'Saving…';
+  } else {
+    lbl.textContent = 'Live';
+  }
+}
+
+// ------------------------------------------------------------------ render
+function canRenderNow() {
+  if (ui.drag) return false;
+  const a = document.activeElement;
+  if (a && a.closest && a.closest('#main') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
+  return true;
+}
+function softRender() {
+  if (canRenderNow()) render();
+  else ui.needsRender = true;
+}
+
+function render() {
+  ui.needsRender = false;
+  const t = trip();
+  if (!t) return;
+  document.documentElement.dataset.theme = prefs.theme === 'auto' ? '' : prefs.theme;
+  if (prefs.theme === 'auto') delete document.documentElement.dataset.theme;
+  $('#trip-flag').textContent = t.flag || '🌍';
+  $('#trip-name').textContent = t.name;
+  $('#trip-dates').textContent = tripDates(t);
+  $('#who-pill').textContent = who().slice(0, 1);
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('is-active', b.dataset.tab === prefs.tab));
+  document.querySelectorAll('.view').forEach((v) => { v.hidden = v.dataset.view !== prefs.tab; });
+
+  const openBookings = (t.bookings || []).filter(E.isOpenBooking).length;
+  const openTodos = (t.todos || []).filter((x) => !x.done).length;
+  setBadge('#badge-stays', openBookings);
+  setBadge('#badge-pack', openTodos);
+
+  const view = $(`#view-${prefs.tab}`);
+  const renderers = { plan: renderPlan, stays: renderStays, pack: renderPack, kit: renderKit, more: renderMore };
+  view.innerHTML = renderers[prefs.tab](t);
+  if (ui.addingDay != null) {
+    const inp = view.querySelector('.add-stop input');
+    if (inp) inp.focus();
+  }
+  renderSync();
+}
+function setBadge(sel, n) {
+  const el = $(sel);
+  el.hidden = !n;
+  el.textContent = n > 9 ? '9+' : String(n);
+}
+
+// ---------- Plan
+function renderPlan(t) {
+  const { ymd: now, hour } = today(t);
+  const { upcoming, past } = E.orderedDays(t, now);
+  let html = '';
+
+  const open = (t.bookings || []).filter(E.isOpenBooking);
+  if (open.length) {
+    const soonest = open.filter((b) => b.deadline).sort((a, b) => a.deadline.localeCompare(b.deadline))[0];
+    html += `<button class="nudge" data-act="tab" data-tab="stays">⚠️ ${open.length} booking${open.length === 1 ? '' : 's'} to sort${soonest ? ` · next by ${esc(E.formatYmd(soonest.deadline.slice(0, 10)))}` : ''}<span class="arrow">›</span></button>`;
+  }
+
+  // Evening brief for tomorrow (or the day before the trip starts).
+  let briefDay = null;
+  const n = E.tripDayCount(t);
+  if (now === E.addDays(t.startDate, -1)) briefDay = 1;
+  else if (now >= t.startDate && now <= t.endDate && hour >= 17) {
+    const d = E.diffDays(t.startDate, now) + 2;
+    if (d <= n) briefDay = d;
+  }
+  if (briefDay) html += renderBrief(t, briefDay);
+
+  if (!upcoming.length && past.length) html += `<div class="card card-pad"><b>Trip finished</b><div class="muted small">Welcome home. Plan the next one from More.</div></div>`;
+
+  let prevBase = '';
+  for (let d = 1; d <= n; d++) {
+    if (upcoming.includes(d)) html += renderDay(t, d, E.dayStatus(t, d, now), prevBase, now);
+    prevBase = baseOf(t, d) || prevBase;
+  }
+
+  html += renderPool(t);
+
+  if (past.length) {
+    html += `<div class="section-label">Finished days</div>`;
+    for (const d of past) html += renderPastDay(t, d);
+  }
+  return html;
+}
+
+function baseOf(t, d) {
+  return String(t.days?.[d]?.base || '').split(' · ')[0].trim();
+}
+
+function renderBrief(t, d) {
+  const b = E.dayBrief(t, d);
+  if (!b) return '';
+  const first = b.first ? `${b.first.time || E.WHEN_LABEL[b.first.when] || ''} ${b.first.title}` : 'Free day';
+  return `
+    <div class="card brief">
+      <div class="brief-head"><span class="brief-title">Tomorrow · ${esc(b.label)}</span><span class="muted small">${b.count} stop${b.count === 1 ? '' : 's'}</span></div>
+      <div class="brief-line">⏰ <span><b>${esc(first.trim())}</b></span></div>
+      ${b.cash.length ? `<div class="brief-line">💵 <span>${b.cash.map((c) => esc(c.cash)).join(' · ')}</span></div>` : ''}
+      ${b.deadlines.map((x) => `<div class="brief-line">⚠️ <span>${esc(x.text)} <span class="muted">(${esc(fmtDeadline(x.at))})</span></span></div>`).join('')}
+    </div>`;
+}
+
+function renderDay(t, d, status, prevBase, now) {
+  const stops = E.dayStops(t, d);
+  const meta = String(t.days?.[d]?.base || '');
+  const [base, ...notes] = meta.split(' · ').map((s) => s.trim()).filter(Boolean);
+  const showBase = base && (d === 1 || base !== prevBase || base.includes('→'));
+  const pill = status === 'today' ? '<span class="pill pill-accent">Today</span>'
+    : E.dayYmd(t, d) === E.addDays(now, 1) ? '<span class="pill pill-soft">Tomorrow</span>' : '';
+  const heat = E.heatBreakIndex(t, stops);
+  const rows = stops.map((s, i) => (i === heat ? '<div class="divider">☀️ Midday heat break</div>' : '') + renderStop(t, s)).join('');
+  const sub = (showBase || notes.length)
+    ? `<div class="day-sub">${showBase ? `<span>${base.includes('→') ? '🧳' : '🛏'} ${esc(base)}</span>` : ''}${notes.map((x) => `<span class="pill">${esc(x)}</span>`).join('')}</div>` : '';
+  return `
+    <article class="card day ${status === 'today' ? 'is-today' : ''}" data-zone="day" data-day="${d}">
+      <div class="day-head">
+        <div class="grow"><span class="day-date">${esc(E.dayLabel(t, d))}</span> <span class="day-num">Day ${d}</span></div>
+        ${pill}
+        <button class="icon-btn" data-act="add-stop" data-day="${d}" aria-label="Add a stop" title="Add a stop">${icon.plus}</button>
+        ${stops.length ? `<a class="icon-btn" href="${esc(E.dayRouteUrl(t, d))}" target="_blank" rel="noopener" aria-label="Route this day in Google Maps" title="Route this day">${icon.route}</a>` : ''}
+      </div>
+      ${sub}
+      <div class="day-body">${rows || '<div class="empty">Nothing planned yet. Tap + or drag an idea here.</div>'}</div>
+      ${ui.addingDay === d ? renderAddRow(d) : ''}
+    </article>`;
+}
+
+function renderAddRow(d) {
+  const key = d == null ? 'pool' : d;
+  if (ui.addingDay === key) {
+    return `<form class="add-stop" data-form="add-stop" data-day="${key}">
+      <input type="text" name="title" placeholder="${d == null ? 'Add an idea' : 'Add a stop, e.g. Night market (19:00)'}" autocomplete="off" enterkeyhint="done" />
+      <button class="btn btn-sm btn-primary" type="submit">Add</button>
+    </form>`;
+  }
+  return `<button class="add-link" data-act="add-stop" data-day="${key}">+ Add ${d == null ? 'idea' : 'stop'}</button>`;
+}
+
+function renderStop(t, s) {
+  const when = s.time || (s.when ? E.WHEN_LABEL[s.when] : '');
+  const bits = [];
+  if (when) bits.push(`<span class="t">${esc(when)}</span>`);
+  if (s.cash) bits.push(`<span>💵 ${esc(s.cash.length > 22 ? `${s.cash.slice(0, 21)}…` : s.cash)}</span>`);
+  if (s.veg) bits.push('<span>🥗</span>');
+  if (s.note) bits.push('<span>ⓘ</span>');
+  return `
+    <div class="stop ${s.done ? 'is-done' : ''}" data-stop="${esc(s.id)}">
+      <button class="check" data-act="toggle-stop" data-id="${esc(s.id)}" aria-label="${s.done ? 'Mark not done' : 'Mark done'}">${icon.check}</button>
+      <button class="stop-main" data-act="open-stop" data-id="${esc(s.id)}">
+        <div class="stop-title">${esc(s.title)}</div>
+        ${bits.length ? `<div class="stop-meta">${bits.join('')}</div>` : ''}
+      </button>
+      <span class="handle" data-handle aria-label="Drag to move">${icon.handle}</span>
+    </div>`;
+}
+
+function renderPool(t) {
+  const pool = E.poolStops(t);
+  return `
+    <div class="section-label">Ideas <button data-act="toggle-pool">${prefs.poolOpen ? 'Hide' : `Show ${pool.length}`}</button></div>
+    ${prefs.poolOpen ? `
+    <article class="card pool" data-zone="pool">
+      <div class="day-body">
+        ${pool.length ? `<div class="pool-hint" style="padding-top:10px">Drag an idea onto a stop to swap them, or onto a day to add it. Drag any stop here to set it aside.</div>` : '<div class="empty">Drag a stop here to set it aside.</div>'}
+        ${pool.map((s) => renderStop(t, s)).join('')}
+      </div>
+      ${renderAddRow(null)}
+    </article>` : `<article class="card pool" data-zone="pool"><div class="empty">Drop here to set a stop aside.</div></article>`}`;
+}
+
+function renderPastDay(t, d) {
+  const stops = E.dayStops(t, d);
+  const done = stops.filter((s) => s.done).length;
+  const open = Boolean(prefs.openPast[`${t.id}:${d}`]);
+  return `
+    <article class="card day is-past" data-zone="day" data-day="${d}">
+      <button class="past-toggle" data-act="toggle-past" data-day="${d}">
+        <span class="grow"><span class="day-date">${esc(E.dayLabel(t, d))}</span> <span class="day-num">Day ${d}</span></span>
+        <span class="pill ${done === stops.length && stops.length ? 'pill-ok' : ''}">${done}/${stops.length} done</span>
+      </button>
+      ${open ? `<div class="day-body">${stops.map((s) => renderStop(t, s)).join('') || '<div class="empty">No stops</div>'}</div>` : ''}
+    </article>`;
+}
+
+// ---------- Stays
+function renderStays(t) {
+  const all = E.sortedBookings(t);
+  const open = all.filter(E.isOpenBooking).sort((a, b) => String(a.deadline || '9').localeCompare(String(b.deadline || '9')));
+  const cancelled = all.filter((b) => /cancel/i.test(b.status) && !E.isOpenBooking(b));
+  const rest = all.filter((b) => !E.isOpenBooking(b) && !cancelled.includes(b));
+  const flights = rest.filter((b) => b.kind === 'flight');
+  const stays = rest.filter((b) => b.kind !== 'flight');
+  let html = '';
+  if (open.length) html += `<div class="section-label">To sort</div><div class="card">${open.map(renderBooking).join('')}</div>`;
+  if (flights.length) html += `<div class="section-label">Flights</div><div class="card">${flights.map(renderBooking).join('')}</div>`;
+  html += `<div class="section-label">Stays & bookings <button data-act="add-booking">+ Add</button></div>`;
+  html += stays.length ? `<div class="card">${stays.map(renderBooking).join('')}</div>` : '<div class="card empty">No bookings yet. Tap + Add and paste a confirmation email.</div>';
+  if (cancelled.length) html += `<div class="section-label">Cancelled</div><div class="card">${cancelled.map(renderBooking).join('')}</div>`;
+  return html;
+}
+
+function renderBooking(b) {
+  const isOpen = E.isOpenBooking(b);
+  const statusCls = /cancel/i.test(b.status) && !isOpen ? 'pill' : isOpen ? (/cancel/i.test(b.status) ? 'pill-danger' : 'pill-warn') : 'pill-ok';
+  const left = daysUntil(b.deadline);
+  let actions = '';
+  if (/to cancel/i.test(b.status)) {
+    actions = `<button class="btn btn-sm btn-primary" data-act="bk-status" data-id="${esc(b.id)}" data-status="Cancelled">Mark cancelled</button>`;
+  } else if (/pick/i.test(b.status)) {
+    actions = `<button class="btn btn-sm btn-primary" data-act="bk-status" data-id="${esc(b.id)}" data-status="Confirmed">Keep this one</button>
+      <button class="btn btn-sm" data-act="bk-status" data-id="${esc(b.id)}" data-status="Cancelled">Cancelled it</button>`;
+  } else if (isOpen) {
+    actions = `<button class="btn btn-sm btn-primary" data-act="edit-booking" data-id="${esc(b.id)}" data-booked="1">Mark booked</button>`;
+  }
+  if (b.linkUrl) actions += `<a class="btn btn-sm btn-ghost" href="${esc(b.linkUrl)}" target="_blank" rel="noopener">${isOpen && !b.code ? 'Search' : 'Open'} ↗</a>`;
+  return `
+    <div class="booking">
+      <div class="booking-top" data-act="edit-booking" data-id="${esc(b.id)}" role="button" title="Edit">
+        <div class="grow"><div class="booking-name">${esc(b.service)} <span class="muted small">✎</span></div><div class="booking-dates">${esc(b.dates || '')}</div></div>
+        <span class="pill ${statusCls}">${esc(b.status || 'Confirmed')}</span>
+      </div>
+      ${isOpen && b.nextStep ? `<div class="booking-next">${esc(b.nextStep)}</div>` : ''}
+      ${isOpen && b.deadline ? `<div class="booking-deadline">By ${esc(fmtDeadline(b.deadline))} · ${esc(relDays(left))}</div>` : ''}
+      ${b.code ? `<button class="code" data-act="copy" data-text="${esc(b.code)}" title="Tap to copy">${esc(b.code)} <span class="muted">⧉</span></button>` : ''}
+      ${b.details || b.amount ? `<div class="booking-details">${esc(b.details || '')}${b.amount ? ` <span class="muted">· ${esc(b.amount)}</span>` : ''}</div>` : ''}
+      ${actions ? `<div class="actions">${actions}</div>` : ''}
+    </div>`;
+}
+
+// ---------- To-do & packing
+function renderPack(t) {
+  const seg = prefs.packSeg;
+  let html = `<div class="seg"><button class="${seg === 'todo' ? 'is-on' : ''}" data-act="pack-seg" data-seg="todo">To-do</button><button class="${seg === 'pack' ? 'is-on' : ''}" data-act="pack-seg" data-seg="pack">Packing</button></div>`;
+  if (seg === 'todo') {
+    const todos = [...(t.todos || [])].sort((a, b) => Number(a.done) - Number(b.done) || String(a.due || '9999').localeCompare(String(b.due || '9999')));
+    html += `<div class="card" style="margin-top:12px">
+      ${todos.map((x) => {
+        const n = daysUntil(x.due);
+        const late = !x.done && n != null && n < 0;
+        return `<div class="item ${x.done ? 'is-done' : ''}">
+          <button class="check" data-act="toggle-todo" data-id="${esc(x.id)}" aria-label="Done">${icon.check}</button>
+          <div class="grow"><div class="item-title">${esc(x.text)}</div>${x.due ? `<div class="item-meta" style="${late ? 'color:var(--danger);font-weight:600' : ''}">${x.done && x.doneBy ? `Done by ${esc(x.doneBy)}` : `By ${esc(E.formatYmd(x.due))} · ${esc(relDays(n))}`}</div>` : x.done && x.doneBy ? `<div class="item-meta">Done by ${esc(x.doneBy)}</div>` : ''}</div>
+          <button class="x-btn" data-act="del-todo" data-id="${esc(x.id)}" aria-label="Delete">×</button>
+        </div>`;
+      }).join('') || '<div class="empty">Nothing to do. Nice.</div>'}
+      <form class="inline-add" data-form="add-todo">
+        <input name="text" placeholder="Add a to-do" autocomplete="off" required />
+        <input name="due" type="date" style="flex:0 0 140px" aria-label="Due date" />
+        <button class="btn btn-primary" type="submit">Add</button>
+      </form>
+    </div>`;
+    return html;
+  }
+  const core = ws.corePackingList || [];
+  const extras = t.packingExtras || [];
+  const total = core.length + extras.length;
+  const packed = core.filter((x) => x.packed).length + extras.filter((x) => x.done).length;
+  html += `<div class="section-label">Packed ${packed}/${total}</div><div class="progress" style="margin:0 4px 12px"><i style="width:${total ? Math.round((packed / total) * 100) : 0}%"></i></div>`;
+  html += `<div class="section-label">For ${esc(t.name)}</div><div class="card">
+    ${extras.map((x) => `<div class="item ${x.done ? 'is-done' : ''}">
+      <button class="check" data-act="toggle-extra" data-id="${esc(x.id)}" aria-label="Packed">${icon.check}</button>
+      <div class="grow item-title">${esc(x.text)}</div>
+      <button class="x-btn" data-act="del-extra" data-id="${esc(x.id)}" aria-label="Delete">×</button></div>`).join('') || '<div class="empty">No trip-specific items.</div>'}
+    <form class="inline-add" data-form="add-extra"><input name="text" placeholder="Add an item for this trip" autocomplete="off" required /><button class="btn btn-primary" type="submit">Add</button></form>
+  </div>`;
+  const cats = Array.from(new Set(core.map((x) => x.category || 'Other')));
+  html += `<div class="section-label">Every trip <button data-act="reset-pack">Untick all</button></div><div class="card">`;
+  for (const c of cats) {
+    const items = core.filter((x) => (x.category || 'Other') === c);
+    const done = items.filter((x) => x.packed).length;
+    const open = prefs.openCats[c] ?? done < items.length;
+    html += `<button class="cat-head" data-act="toggle-cat" data-cat="${esc(c)}"><span>${esc(c)}</span><span class="muted small">${done}/${items.length} ${open ? '▾' : '▸'}</span></button>`;
+    if (open) {
+      html += items.map((x) => `<div class="item ${x.packed ? 'is-done' : ''}">
+        <button class="check" data-act="toggle-core" data-id="${esc(x.id)}" aria-label="Packed">${icon.check}</button>
+        <div class="grow item-title">${esc(x.text)}</div>
+        <button class="x-btn" data-act="del-core" data-id="${esc(x.id)}" aria-label="Delete">×</button></div>`).join('');
+    }
+  }
+  html += `<form class="inline-add" data-form="add-core"><input name="text" placeholder="Add to every trip" autocomplete="off" required />
+    <select name="category">${cats.map((c) => `<option>${esc(c)}</option>`).join('')}</select><button class="btn btn-primary" type="submit">Add</button></form></div>`;
+  return html;
+}
+
+// ---------- Kit
+function renderKit(t) {
+  const chefs = t.chefCards || [];
+  const chef = chefs.find((c) => c.id === prefs.chef) || chefs[0];
+  const fx = t.currencyRates || { perAed: 1, inrPer100: 100, symbol: '' };
+  const cur = t.currency || 'Local';
+  const sample = Math.round(fx.perAed * 100);
+  let html = '';
+  if (chef) {
+    html += `<div class="section-label">Show the chef ${chefs.length > 1 ? `<span class="chips">${chefs.map((c) => `<button class="chip ${c.id === chef.id ? 'is-on' : ''}" data-act="chef" data-id="${esc(c.id)}">${esc(c.badge.split(' (')[0])}</button>`).join('')}</span>` : ''}</div>
+      <div class="card chef" data-act="chef-full" role="button">
+        <div class="chef-thai">${esc(chef.headline)}</div>
+        <ul class="chef-rules">${(chef.rulesThai || []).map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+        <div class="chef-eng">${esc(chef.englishSummary)}</div>
+        <div class="muted small" style="margin-top:8px">Tap to show full screen</div>
+      </div>`;
+  }
+  html += `<div class="section-label">Money</div>
+    <div class="card"><div class="fx-grid" style="padding-top:14px">
+      <div class="field"><label>${esc(cur)} ${esc(fx.symbol || '')}</label><input inputmode="decimal" data-fx="local" value="${sample}" /></div>
+      <div class="field"><label>AED</label><input inputmode="decimal" data-fx="aed" value="100" /></div>
+      <div class="field"><label>INR ₹</label><input inputmode="decimal" data-fx="inr" value="${Math.round((sample / 100) * fx.inrPer100)}" /></div>
+    </div>
+    <details class="zone"><summary><span class="small">Rates · 1 AED = ${fx.perAed} ${esc(cur)} · 100 ${esc(cur)} = ₹${fx.inrPer100}</span><span class="muted small">Edit</span></summary>
+      <div class="fx-grid" style="grid-template-columns:1fr 1fr">
+        <div class="field"><label>${esc(cur)} per 1 AED</label><input inputmode="decimal" data-rate="perAed" value="${fx.perAed}" /></div>
+        <div class="field"><label>INR per 100 ${esc(cur)}</label><input inputmode="decimal" data-rate="inrPer100" value="${fx.inrPer100}" /></div>
+      </div></details></div>`;
+
+  const em = t.emergency || {};
+  html += `<div class="section-label">Emergency & drivers <button data-act="add-address">+ Address</button></div><div class="card">
+    ${(em.contacts || []).map((c) => `<div class="contact"><span>${esc(c.label)}</span><a href="tel:${esc(String(c.phone).replace(/\s+/g, ''))}">${esc(c.phone)}</a></div>`).join('')}
+    ${(em.addresses || []).map((a) => `<div class="contact"><button class="grow" style="text-align:left" data-act="driver-full" data-id="${esc(a.id)}"><div><b>${esc(a.label)}</b></div><div class="muted small">${esc(a.local || a.address || '')}</div></button><button class="btn btn-sm btn-ghost" data-act="edit-address" data-id="${esc(a.id)}">Edit</button></div>`).join('')}
+    ${!(em.addresses || []).length ? `<div class="contact"><span class="muted small">${esc(em.note || 'Add your hotel address in the local language to show drivers.')}</span></div>` : ''}
+  </div>`;
+
+  if ((t.vegZones || []).length) {
+    html += `<div class="section-label">Veg food</div><div class="card">${t.vegZones.map((z) => `
+      <details class="zone"><summary><span>${esc(z.zone)}</span><span class="muted small">${z.places.length}</span></summary>
+        ${z.places.map((p) => `<div class="place"><div class="grow"><div class="place-name">${esc(p.name)}</div><div class="place-dish">${esc(p.dishes)}</div></div>
+          <a class="icon-btn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.mapsQuery || p.name)}" target="_blank" rel="noopener" aria-label="Map">${icon.map}</a></div>`).join('')}
+      </details>`).join('')}</div>`;
+  }
+  if ((t.scubaCenters || []).length) {
+    html += `<div class="section-label">Dive shops</div><div class="card">${t.scubaCenters.map((s) => `<div class="contact"><div class="grow"><b>${esc(s.name)}</b><div class="muted small">${esc(s.price || '')}</div></div>${s.phone ? `<a href="tel:${esc(s.phone.replace(/\s+/g, ''))}">${esc(s.phone)}</a>` : ''}</div>`).join('')}</div>`;
+  }
+  return html;
+}
+
+// ---------- More
+function renderMore(t) {
+  const trips = Object.values(ws.trips).sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
+  const prefsList = ws.preferences?.items || [];
+  const last = ui.lastSyncAt ? new Date(ui.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'never';
+  let html = `<div class="section-label">Trips <button data-act="import" data-mode="new">+ New</button></div><div class="card">
+    ${trips.map((x) => `<button class="list-btn" data-act="switch-trip" data-id="${esc(x.id)}"><span style="font-size:22px">${esc(x.flag || '🌍')}</span>
+      <span class="grow"><div><b>${esc(x.name)}</b></div><div class="sub">${esc(tripDates(x))}</div></span>${x.id === t.id ? '<span class="pill pill-accent">Open</span>' : '<span class="go">›</span>'}</button>`).join('')}
+  </div>`;
+  if (ui.drafts.length) {
+    const row = (d) => `<button class="list-btn" data-act="draft" data-id="${esc(d.id)}"><span style="font-size:22px">${esc(d.flag || '🧭')}</span>
+      <span class="grow"><div><b>${esc(d.name)}</b></div><div class="sub">${esc([d.startDate ? E.formatYmd(d.startDate, { weekday: false, year: true }) : '', d.idealNights ? `${d.idealNights} nights` : ''].filter(Boolean).join(' · '))}</div></span><span class="go">›</span></button>`;
+    const main = ui.drafts.filter((d) => d.tier !== 'bucket-list');
+    const bucket = ui.drafts.filter((d) => d.tier === 'bucket-list');
+    html += `<div class="section-label">Trip ideas</div><div class="card">${main.map(row).join('')}
+      ${bucket.length ? `<details class="zone"><summary><span>Bucket list</span><span class="muted small">${bucket.length} ▾</span></summary>${bucket.map(row).join('')}</details>` : ''}</div>`;
+  }
+  html += `<div class="section-label">Plan</div><div class="card">
+    <button class="list-btn" data-act="import" data-mode="update"><span>📝</span><span class="grow"><div><b>Update this trip from text</b></div><div class="sub">Paste a plan like “Fri, 11 Dec (Hotel): A (09:00) → B → C”</div></span><span class="go">›</span></button>
+    <button class="list-btn" data-act="ai-plan"><span>✨</span><span class="grow"><div><b>Plan a trip with AI</b></div><div class="sub">Builds a research prompt from your preferences</div></span><span class="go">›</span></button>
+    <button class="list-btn" data-act="copy-plan"><span>⧉</span><span class="grow"><div><b>Copy this trip as text</b></div><div class="sub">To share or edit elsewhere</div></span></button>
+  </div>`;
+  html += `<div class="section-label">Our travel preferences <button data-act="edit-prefs">Edit</button></div><div class="card"><ul class="pref-list" style="padding-top:8px">${prefsList.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>`;
+  html += `<div class="section-label">This phone</div><div class="card card-pad">
+    <div class="field"><label>Who is using it</label><div class="chips">${(t.travelers || ['Karan', 'Radhika']).map((n) => `<button class="chip ${who() === n ? 'is-on' : ''}" data-act="who" data-name="${esc(n)}">${esc(n)}</button>`).join('')}</div></div>
+    <div class="field" style="margin:0"><label>Look</label><div class="chips">${['auto', 'light', 'dark'].map((m) => `<button class="chip ${prefs.theme === m ? 'is-on' : ''}" data-act="theme" data-mode="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div></div>
+  </div>`;
+  html += `<div class="section-label">Sync & backup</div><div class="card">
+    <div class="contact"><span>Last synced</span><span class="muted">${esc(last)}${dirtyGen ? ' · changes waiting' : ''}</span></div>
+    <button class="list-btn" data-act="sync-now"><span>↻</span><span class="grow"><b>Sync now</b></span></button>
+    <button class="list-btn" data-act="export"><span>⬇︎</span><span class="grow"><b>Download a backup</b><div class="sub">All trips as a JSON file</div></span></button>
+    ${t.id !== 'krabi-2026' ? `<button class="list-btn" data-act="delete-trip"><span>🗑</span><span class="grow" style="color:var(--danger)"><b>Delete ${esc(t.name)}</b></span></button>` : ''}
+  </div>`;
+  return html;
+}
+
+// ------------------------------------------------------------------ sheets
+function openSheet(html, kind = '') {
+  ui.sheet = kind;
+  $('#sheet-body').innerHTML = html;
+  $('#sheet-root').hidden = false;
+}
+function closeSheet() {
+  ui.sheet = null;
+  $('#sheet-root').hidden = true;
+  $('#sheet-body').innerHTML = '';
+  if (ui.needsRender) render();
+}
+
+function stopSheet(id) {
+  const t = trip();
+  const s = t.stops?.[id];
+  if (!s) return;
+  const n = E.tripDayCount(t);
+  const dayOpts = [`<option value="pool" ${s.day == null ? 'selected' : ''}>Ideas (no day)</option>`]
+    .concat(Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${s.day === i + 1 ? 'selected' : ''}>${esc(E.dayLabel(t, i + 1))} · Day ${i + 1}</option>`)).join('');
+  openSheet(`
+    <input class="sheet-title-input" data-sf="title" value="${esc(s.title)}" aria-label="Title" />
+    <div class="field"><label>When</label><div class="chips">${E.WHEN_ORDER.map((w) => `<button class="chip ${s.when === w ? 'is-on' : ''}" data-act="stop-when" data-id="${esc(id)}" data-when="${w}">${E.WHEN_LABEL[w]}</button>`).join('')}</div></div>
+    <div class="field-row">
+      <div class="field"><label>Time</label><input type="time" data-sf="time" value="${esc(s.time || '')}" /></div>
+      <div class="field"><label>Day</label><select data-act-change="stop-day" data-id="${esc(id)}">${dayOpts}</select></div>
+    </div>
+    <div class="field"><label>Notes</label><textarea data-sf="note" placeholder="Tips, booking info, what to bring">${esc(s.note || '')}</textarea></div>
+    <div class="field-row">
+      <div class="field"><label>Cash to carry</label><input data-sf="cash" value="${esc(s.cash || '')}" placeholder="e.g. 300 THB park fee" /></div>
+      <div class="field"><label>Veg food nearby</label><input data-sf="veg" value="${esc(s.veg || '')}" /></div>
+    </div>
+    <div class="field"><label>Map search</label><input data-sf="place" value="${esc(s.place || '')}" placeholder="${esc(s.title)}" /></div>
+    <div class="actions">
+      <a class="btn btn-primary" href="${esc(E.mapsSearchUrl(t, s))}" target="_blank" rel="noopener">${icon.map.replace('<svg', '<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"')} Open in Maps</a>
+      <button class="btn" data-act="toggle-stop" data-id="${esc(id)}" data-keep-sheet="1">${s.done ? 'Mark not done' : 'Mark done'}</button>
+      <button class="btn btn-danger" data-act="del-stop" data-id="${esc(id)}">Delete</button>
+    </div>
+    ${s.done && s.doneBy ? `<p class="muted small">Done by ${esc(s.doneBy)}</p>` : ''}
+  `, `stop:${id}`);
+}
+
+function bookingSheet(id, markBooked = false) {
+  const t = trip();
+  const b = (t.bookings || []).find((x) => x.id === id) || { id: '', kind: 'stay', status: 'Confirmed' };
+  const statuses = ['Confirmed', 'Action needed', 'Pick one', 'To cancel', 'Cancelled'];
+  const status = markBooked ? 'Confirmed' : b.status;
+  openSheet(`
+    <h2>${b.id ? 'Edit booking' : 'Add booking'}</h2>
+    ${!b.id ? `<div class="field"><label>Paste a confirmation email (optional)</label><textarea data-bk="paste" placeholder="Paste the email text, then tap Fill in"></textarea></div>
+      <button class="btn btn-sm" data-act="bk-parse" style="margin:-4px 0 12px">Fill in from email</button>` : ''}
+    <div class="field"><label>Name</label><input data-bk="service" value="${esc(b.service || '')}" /></div>
+    <div class="field-row">
+      <div class="field"><label>Type</label><select data-bk="kind">${['stay', 'flight', 'transport', 'activity'].map((k) => `<option ${b.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+      <div class="field"><label>Status</label><select data-bk="status">${statuses.map((s) => `<option ${status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+    </div>
+    <div class="field"><label>Dates</label><input data-bk="dates" value="${esc(b.dates || '')}" placeholder="e.g. 21–24 Dec · 3 nights" /></div>
+    <div class="field-row">
+      <div class="field"><label>Check-in</label><input type="date" data-bk="checkIn" value="${esc(b.checkIn || '')}" /></div>
+      <div class="field"><label>Check-out</label><input type="date" data-bk="checkOut" value="${esc(b.checkOut || '')}" /></div>
+    </div>
+    <div class="field"><label>Booking code / PNR</label><input data-bk="code" value="${esc(b.code || '')}" /></div>
+    <div class="field-row">
+      <div class="field"><label>Amount</label><input data-bk="amount" value="${esc(b.amount || '')}" /></div>
+      <div class="field"><label>Deadline</label><input type="datetime-local" data-bk="deadline" value="${esc(b.deadline || '')}" /></div>
+    </div>
+    <div class="field"><label>Next step</label><input data-bk="nextStep" value="${esc(b.nextStep || '')}" placeholder="Shown while it needs action" /></div>
+    <div class="field"><label>Details</label><textarea data-bk="details">${esc(b.details || '')}</textarea></div>
+    <div class="field"><label>Link</label><input data-bk="linkUrl" value="${esc(b.linkUrl || '')}" inputmode="url" /></div>
+    <div class="actions"><button class="btn btn-primary" data-act="bk-save" data-id="${esc(b.id)}">Save</button>${b.id ? `<button class="btn btn-danger" data-act="bk-delete" data-id="${esc(b.id)}">Delete</button>` : ''}</div>
+  `, 'booking');
+}
+
+function importSheet(mode, prefill = '') {
+  const t = trip();
+  ui.importDraft = { mode, parsed: null };
+  openSheet(`
+    <h2>${mode === 'new' ? 'New trip from a plan' : `Update ${esc(t.name)}`}</h2>
+    <p class="muted small" style="margin-top:-6px">One line per day: <b>Fri, 11 Dec 2026 (Hotel): Stop A (09:00) → Stop B (midday) → Stop C (sunset)</b>. ${mode === 'update' ? 'Done ticks and notes are kept; stops you leave out move to Ideas.' : ''}</p>
+    ${mode === 'new' ? `<div class="field-row"><div class="field" style="flex:0 0 70px"><label>Flag</label><input data-imp="flag" value="🌍" /></div><div class="field"><label>Trip name</label><input data-imp="name" placeholder="e.g. Porto & Azores" /></div></div>
+      <div class="field"><label>Destination (for maps)</label><input data-imp="destination" placeholder="e.g. Porto, Portugal" /></div>` : ''}
+    <div class="field"><label>Plan</label><textarea class="code-area" data-imp="text" placeholder="Fri, 11 Dec 2026 (Holiday Inn): Arrival (11:00) → Beach (sunset)">${esc(prefill)}</textarea></div>
+    <div id="imp-preview"></div>
+    <div class="actions"><button class="btn" data-act="imp-preview">Preview</button><button class="btn btn-primary" data-act="imp-apply">${mode === 'new' ? 'Create trip' : 'Apply changes'}</button>
+    ${mode === 'update' ? '<button class="btn btn-ghost" data-act="imp-fill">Start from current plan</button>' : ''}</div>
+  `, 'import');
+}
+
+function previewImport() {
+  const text = $('[data-imp="text"]')?.value || '';
+  const parsed = E.parsePlanText(text, { refYmd: today().ymd });
+  ui.importDraft.parsed = parsed;
+  const box = $('#imp-preview');
+  if (!parsed.days.length) {
+    box.innerHTML = '<div class="preview" style="background:var(--danger-soft);color:var(--danger)">No days found. Start each line with a date like “Fri, 11 Dec”.</div>';
+    return null;
+  }
+  const stops = parsed.days.reduce((n, d) => n + d.stops.length, 0);
+  let extra = '';
+  if (ui.importDraft.mode === 'update') {
+    const { summary } = E.applyPlanToTrip(trip(), parsed, who());
+    extra = ` · ${summary.added} new, ${summary.updated} changed, ${summary.kept} unchanged, ${summary.toPool} to Ideas`;
+  }
+  box.innerHTML = `<div class="preview">✓ ${parsed.days.length} days, ${stops} stops${extra}${parsed.errors.length ? `<div class="muted small" style="margin-top:6px">Skipped ${parsed.errors.length} line(s): ${esc(parsed.errors.slice(0, 2).join(' | ').slice(0, 120))}</div>` : ''}</div>`;
+  return parsed;
+}
+
+function applyImport() {
+  const parsed = previewImport();
+  if (!parsed) return;
+  if (ui.importDraft.mode === 'new') {
+    const name = $('[data-imp="name"]').value.trim() || parsed.name || 'New trip';
+    const destination = $('[data-imp="destination"]').value.trim() || name;
+    try {
+      let tr = E.createTripFromPlan(parsed, { name, destination, mapArea: destination, flag: $('[data-imp="flag"]').value.trim() || '🌍' }, who());
+      if (ws.trips[tr.id]) tr = { ...tr, id: `${tr.id}-${Date.now().toString(36).slice(-4)}` };
+      const next = structuredClone(ws);
+      next.trips[tr.id] = tr;
+      prefs.tripId = tr.id;
+      prefs.tab = 'plan';
+      savePrefs();
+      closeSheet();
+      commitWs(next, `Created ${tr.name}`);
+    } catch (err) {
+      toast(err.message);
+    }
+  } else {
+    const { trip: next, summary } = E.applyPlanToTrip(trip(), parsed, who());
+    closeSheet();
+    prefs.tab = 'plan';
+    savePrefs();
+    commitTrip(next, `Updated: ${summary.added} new, ${summary.updated} changed`);
+  }
+}
+
+function aiSheet() {
+  const t = trip();
+  openSheet(`
+    <h2>Plan a trip with AI</h2>
+    <p class="muted small" style="margin-top:-6px">Copy the prompt into ChatGPT, Gemini or Claude. Paste the reply into “New trip from a plan”.</p>
+    <div class="field"><label>Destination</label><input data-ai="dest" value="" placeholder="e.g. Porto & the Azores" /></div>
+    <div class="field-row"><div class="field"><label>Start date</label><input type="date" data-ai="start" /></div><div class="field" style="flex:0 0 90px"><label>Days</label><input type="number" min="1" max="45" data-ai="days" value="7" /></div></div>
+    <label class="row small" style="margin-bottom:12px"><input type="checkbox" data-ai="improve" /> Improve the current trip (${esc(t.name)}) instead</label>
+    <div class="actions"><button class="btn btn-primary" data-act="ai-copy">Copy prompt</button>${navigator.share ? '<button class="btn" data-act="ai-share">Share…</button>' : ''}<button class="btn btn-ghost" data-act="import" data-mode="new">Paste a reply</button></div>
+  `, 'ai');
+}
+function buildAiPrompt() {
+  const t = trip();
+  const improve = $('[data-ai="improve"]')?.checked;
+  if (improve) {
+    return E.buildPlanPrompt({ destination: t.destination || t.name, startDate: t.startDate, days: E.tripDayCount(t), preferences: ws.preferences?.items || [], existingPlan: E.tripToPlanText(t) });
+  }
+  return E.buildPlanPrompt({
+    destination: $('[data-ai="dest"]').value.trim() || 'somewhere new',
+    startDate: $('[data-ai="start"]').value,
+    days: Number($('[data-ai="days"]').value || 7),
+    preferences: ws.preferences?.items || []
+  });
+}
+
+function prefsSheet() {
+  openSheet(`
+    <h2>Our travel preferences</h2>
+    <p class="muted small" style="margin-top:-6px">One per line. Used for every new trip plan.</p>
+    <div class="field"><textarea data-prefs style="min-height:220px">${esc((ws.preferences?.items || []).join('\n'))}</textarea></div>
+    <button class="btn btn-primary btn-block" data-act="save-prefs">Save</button>
+  `, 'prefs');
+}
+
+function addressSheet(id) {
+  const t = trip();
+  const a = (t.emergency?.addresses || []).find((x) => x.id === id) || { id: '', label: '', local: '' };
+  openSheet(`
+    <h2>${a.id ? 'Edit address' : 'Address for drivers'}</h2>
+    <div class="field"><label>Name (English)</label><input data-addr="label" value="${esc(a.label)}" placeholder="e.g. Blue Tara Hotel, Ao Nang Soi 8" /></div>
+    <div class="field"><label>Name & address in the local language</label><textarea data-addr="local" placeholder="Copy it from the hotel's page or Google Maps">${esc(a.local || '')}</textarea></div>
+    <div class="actions"><button class="btn btn-primary" data-act="addr-save" data-id="${esc(a.id)}">Save</button>${a.id ? `<button class="btn btn-danger" data-act="addr-del" data-id="${esc(a.id)}">Delete</button>` : ''}</div>
+  `, 'address');
+}
+
+function draftSheet(id) {
+  const d = ui.drafts.find((x) => x.id === id);
+  if (!d) return;
+  const lines = [d.flights && `✈️ ${d.flights}`, d.budgetNote && `💰 ${d.budgetNote}`, d.vegNotes && `🥗 ${d.vegNotes}`].filter(Boolean);
+  openSheet(`
+    <h2>${esc(d.flag || '')} ${esc(d.name)}</h2>
+    <p class="muted small" style="margin-top:-6px">${esc([d.destination, d.bestSeason && `Best ${d.bestSeason}`, d.idealNights && `${d.idealNights} nights`].filter(Boolean).join(' · '))}</p>
+    ${lines.map((l) => `<p class="small">${esc(l)}</p>`).join('')}
+    ${(d.notes || []).length ? `<ul class="pref-list">${d.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+    ${(d.bookingTips || []).length ? `<p class="small"><b>Booking tips</b></p><ul class="pref-list">${d.bookingTips.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+    <div class="actions">${d.planText && d.startDate ? `<button class="btn btn-primary" data-act="draft-start" data-id="${esc(d.id)}">Add to my trips</button>` : ''}
+      <button class="btn" data-act="draft-ai" data-id="${esc(d.id)}">Copy AI planning prompt</button></div>
+  `, 'draft');
+}
+
+function fullscreen(html) {
+  const el = $('#fullscreen');
+  el.innerHTML = `${html}<div class="hint">Tap anywhere to close</div>`;
+  el.hidden = false;
+}
+
+// ------------------------------------------------------------------ events
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-act], [data-close-sheet]');
+  if (!el) return;
+  if (el.hasAttribute('data-close-sheet')) { closeSheet(); return; }
+  if (ui.dragJustEnded) return;
+  const act = el.dataset.act;
+  const id = el.dataset.id;
+  const t = trip();
+  switch (act) {
+    case 'tab': prefs.tab = el.dataset.tab; savePrefs(); window.scrollTo(0, 0); render(); break;
+    case 'toggle-stop': {
+      commitTrip(E.toggleStopDone(t, id, who()));
+      navigator.vibrate?.(8);
+      if (el.dataset.keepSheet) stopSheet(id);
+      break;
+    }
+    case 'open-stop': stopSheet(id); break;
+    case 'stop-when': {
+      const cur = t.stops[id];
+      commitTrip(E.updateStop(t, id, { when: cur.when === el.dataset.when ? '' : el.dataset.when }, who()));
+      stopSheet(id);
+      break;
+    }
+    case 'del-stop': commitTrip(E.deleteStop(t, id), 'Deleted'); closeSheet(); break;
+    case 'add-stop': ui.addingDay = el.dataset.day === 'pool' ? 'pool' : Number(el.dataset.day); render(); break;
+    case 'toggle-pool': prefs.poolOpen = !prefs.poolOpen; savePrefs(); render(); break;
+    case 'toggle-past': { const k = `${t.id}:${el.dataset.day}`; prefs.openPast[k] = !prefs.openPast[k]; savePrefs(); render(); break; }
+    case 'copy': copy(el.dataset.text, 'Copied'); break;
+    case 'bk-status': {
+      const b = t.bookings.find((x) => x.id === id);
+      commitTrip(E.upsertBooking(t, { id, status: el.dataset.status, nextStep: '' }, who()), el.dataset.status === 'Cancelled' ? `Marked cancelled: ${b.service}` : `Kept: ${b.service}`);
+      break;
+    }
+    case 'edit-booking': bookingSheet(id, Boolean(el.dataset.booked)); break;
+    case 'add-booking': bookingSheet(''); break;
+    case 'bk-parse': {
+      const parsed = E.parseBookingText($('[data-bk="paste"]').value);
+      if (!parsed) { toast('Paste the email text first'); break; }
+      for (const k of ['service', 'kind', 'dates', 'code', 'amount', 'details', 'status']) {
+        const f = $(`[data-bk="${k}"]`);
+        if (f && parsed[k]) f.value = parsed[k];
+      }
+      toast('Filled in. Check and save.');
+      break;
+    }
+    case 'bk-save': {
+      const patch = {};
+      document.querySelectorAll('[data-bk]').forEach((f) => { if (f.dataset.bk !== 'paste') patch[f.dataset.bk] = f.value.trim(); });
+      if (!patch.service) { toast('Add a name'); break; }
+      if (id) patch.id = id;
+      if (!E.isOpenBooking(patch)) patch.nextStep = patch.nextStep || '';
+      closeSheet();
+      commitTrip(E.upsertBooking(t, patch, who()), 'Saved');
+      break;
+    }
+    case 'bk-delete': closeSheet(); commitTrip(E.deleteBooking(t, id), 'Deleted'); break;
+    case 'pack-seg': prefs.packSeg = el.dataset.seg; savePrefs(); render(); break;
+    case 'toggle-todo': commitTrip(E.toggleTodo(t, id, who())); break;
+    case 'del-todo': commitTrip(E.deleteTodo(t, id)); break;
+    case 'toggle-extra': commitTrip(E.toggleExtra(t, id, who())); break;
+    case 'del-extra': commitTrip(E.deleteExtra(t, id)); break;
+    case 'toggle-core': commitWs(E.toggleCorePacking(ws, id, who())); break;
+    case 'del-core': commitWs(E.deleteCorePacking(ws, id)); break;
+    case 'toggle-cat': {
+      const c = el.dataset.cat;
+      const items = (ws.corePackingList || []).filter((x) => (x.category || 'Other') === c);
+      const cur = prefs.openCats[c] ?? items.some((x) => !x.packed);
+      prefs.openCats[c] = !cur;
+      savePrefs();
+      render();
+      break;
+    }
+    case 'reset-pack': if (confirm('Untick every “every trip” item?')) commitWs(E.resetCorePacking(ws, who()), 'All unticked'); break;
+    case 'chef': prefs.chef = id; savePrefs(); render(); break;
+    case 'chef-full': {
+      const chef = (t.chefCards || []).find((c) => c.id === prefs.chef) || (t.chefCards || [])[0];
+      if (chef) fullscreen(`<div class="big">${esc(chef.headline)}</div><div class="mid">${(chef.rulesThai || []).map(esc).join('<br>')}</div>`);
+      break;
+    }
+    case 'add-address': addressSheet(''); break;
+    case 'edit-address': addressSheet(id); break;
+    case 'addr-save': {
+      const label = $('[data-addr="label"]').value.trim();
+      const local = $('[data-addr="local"]').value.trim();
+      if (!label && !local) { toast('Add a name or address'); break; }
+      const next = structuredClone(t);
+      next.emergency = next.emergency || { contacts: [] };
+      next.emergency.addresses = next.emergency.addresses || [];
+      const aid = id || `addr-${Date.now().toString(36)}`;
+      const idx = next.emergency.addresses.findIndex((a) => a.id === aid);
+      const rec = { id: aid, label, local };
+      if (idx >= 0) next.emergency.addresses[idx] = rec; else next.emergency.addresses.push(rec);
+      next.updatedAt = Date.now();
+      next.updatedBy = who();
+      closeSheet();
+      commitTrip(next, 'Saved');
+      break;
+    }
+    case 'addr-del': {
+      const next = structuredClone(t);
+      next.emergency.addresses = (next.emergency.addresses || []).filter((a) => a.id !== id);
+      next.updatedAt = Date.now();
+      closeSheet();
+      commitTrip(next, 'Deleted');
+      break;
+    }
+    case 'driver-full': {
+      const a = (t.emergency?.addresses || []).find((x) => x.id === id);
+      if (a) fullscreen(`<div class="big">${esc(a.local || a.label)}</div><div class="mid">${esc(a.label)}</div>`);
+      break;
+    }
+    case 'switch-trip': prefs.tripId = id; prefs.tab = 'plan'; savePrefs(); closeSheet(); window.scrollTo(0, 0); render(); break;
+    case 'import': importSheet(el.dataset.mode); break;
+    case 'imp-preview': previewImport(); break;
+    case 'imp-apply': applyImport(); break;
+    case 'imp-fill': $('[data-imp="text"]').value = E.tripToPlanText(t); previewImport(); break;
+    case 'copy-plan': copy(E.tripToPlanText(t), 'Plan copied as text'); break;
+    case 'ai-plan': aiSheet(); break;
+    case 'ai-copy': copy(buildAiPrompt(), 'Prompt copied'); break;
+    case 'ai-share': navigator.share?.({ text: buildAiPrompt() }).catch(() => {}); break;
+    case 'edit-prefs': prefsSheet(); break;
+    case 'save-prefs': {
+      const items = $('[data-prefs]').value.split('\n');
+      closeSheet();
+      commitWs(E.setPreferences(ws, items, who()), 'Preferences saved');
+      break;
+    }
+    case 'who': prefs.who = el.dataset.name; savePrefs(); render(); break;
+    case 'theme': prefs.theme = el.dataset.mode; savePrefs(); render(); break;
+    case 'sync-now': pull(true); toast('Syncing…'); break;
+    case 'export': {
+      const blob = new Blob([JSON.stringify(ws, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `travel-os-backup-${today().ymd}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      break;
+    }
+    case 'delete-trip': {
+      if (!confirm(`Delete ${t.name} on both phones?`)) break;
+      const next = E.deleteTrip(ws, t.id);
+      prefs.tripId = 'krabi-2026';
+      savePrefs();
+      commitWs(next, 'Trip deleted');
+      break;
+    }
+    case 'draft': draftSheet(id); break;
+    case 'draft-start': {
+      const d = ui.drafts.find((x) => x.id === id);
+      try {
+        const tr = E.createTripFromPlan(E.parsePlanText(d.planText, { refYmd: today().ymd }), {
+          id: ws.trips[d.id] ? `${d.id}-${Date.now().toString(36).slice(-4)}` : d.id,
+          name: d.name, destination: d.destination, mapArea: d.destination, flag: d.flag, currency: d.currency, travelers: d.travelers
+        }, who());
+        tr.todos = (d.bookingTips || []).map((x, i) => ({ id: `${tr.id}-tip-${i}`, text: x, due: '', done: false, doneBy: null, updatedAt: Date.now() }));
+        const next = structuredClone(ws);
+        next.trips[tr.id] = tr;
+        prefs.tripId = tr.id;
+        prefs.tab = 'plan';
+        savePrefs();
+        closeSheet();
+        commitWs(next, `Added ${tr.name}`);
+      } catch (err) { toast(err.message); }
+      break;
+    }
+    case 'draft-ai': {
+      const d = ui.drafts.find((x) => x.id === id);
+      copy(E.buildPlanPrompt({ destination: d.destination || d.name, startDate: d.startDate, days: d.idealNights ? d.idealNights + 1 : 7, preferences: ws.preferences?.items || [], existingPlan: d.planText || '' }), 'Prompt copied');
+      break;
+    }
+    default: break;
+  }
+});
+
+document.addEventListener('change', (ev) => {
+  const el = ev.target;
+  if (el.dataset.sf && ui.sheet?.startsWith('stop:')) {
+    const id = ui.sheet.slice(5);
+    commitTrip(E.updateStop(trip(), id, { [el.dataset.sf]: el.value }, who()));
     return;
   }
-  const parsed = parseBookingConfirmationText(clean);
-  if (!parsed) {
-    showToast('Could not detect booking details.');
+  if (el.dataset.actChange === 'stop-day') {
+    const t = trip();
+    const target = el.value === 'pool' ? null : Number(el.value);
+    commitTrip(E.moveStop(t, el.dataset.id, target, who()), target == null ? 'Moved to Ideas' : `Moved to ${E.dayLabel(t, target)}`);
+    stopSheet(el.dataset.id);
     return;
   }
-  const targetTripId = selectedTripId && selectedTripId !== 'AUTO'
-    ? selectedTripId
-    : (parsed.tripIdGuess || workspace.activeTripId);
-
-  const next = structuredClone(workspace);
-  const targetTrip = next.trips?.[targetTripId] || next.trips?.[workspace.activeTripId];
-  if (targetTrip) {
-    targetTrip.bookings = Array.isArray(targetTrip.bookings) ? targetTrip.bookings : [];
-    const exists = targetTrip.bookings.some((b) => b.code === parsed.booking.code && b.service === parsed.booking.service);
-    if (!exists) {
-      targetTrip.bookings.unshift(parsed.booking);
-      targetTrip.activityFeed = [
-        {
-          id: `ev-mail-${Date.now()}`,
-          actor: prefs.actor,
-          ts: Date.now(),
-          summary: `Imported voucher: ${parsed.title}`
-        },
-        ...(targetTrip.activityFeed || [])
-      ].slice(0, 40);
-    }
+  if (el.dataset.rate) {
+    const t = trip();
+    const v = Number(el.value);
+    if (!(v > 0)) return;
+    const next = structuredClone(t);
+    next.currencyRates = { ...(next.currencyRates || {}), [el.dataset.rate]: v };
+    next.updatedAt = Date.now();
+    next.updatedBy = who();
+    commitTrip(next, 'Rate saved');
   }
-  next.connectedAppsFeed = next.connectedAppsFeed || createDefaultConnectedFeed();
-  next.connectedAppsFeed.items = [
-    {
-      id: `feed-imp-${Date.now()}`,
-      source: 'gmail',
-      tripId: targetTrip?.id || workspace.activeTripId,
-      title: `${parsed.provider}: ${parsed.title}`,
-      detail: `${parsed.code} · ${parsed.dates}${parsed.amount ? ` · ${parsed.amount}` : ''}`,
-      date: new Date().toISOString().slice(0, 10),
-      kind: parsed.type.toLowerCase(),
-      updatedAt: Date.now()
-    },
-    ...(next.connectedAppsFeed.items || [])
-  ].slice(0, 30);
-  next.connectedAppsFeed.updatedAt = Date.now();
-  next.activeTripId = targetTrip?.id || next.activeTripId;
+});
 
-  uiState.parsedVoucherRaw = '';
-  uiState.parsedVoucherPreview = parsed;
-  await commitWorkspaceV2(next, `Added "${parsed.title}" to ${targetTrip?.flag || ''} Stays!`);
-}
+document.addEventListener('input', (ev) => {
+  const el = ev.target;
+  if (!el.dataset.fx) return;
+  const fx = trip().currencyRates || { perAed: 1, inrPer100: 100 };
+  const v = Number(el.value) || 0;
+  const local = el.dataset.fx === 'local' ? v : el.dataset.fx === 'aed' ? v * fx.perAed : (v / fx.inrPer100) * 100;
+  const set = (k, val, dp = 0) => { const f = $(`[data-fx="${k}"]`); if (f && f !== el) f.value = val.toFixed(dp); };
+  set('local', local, fx.perAed < 2 ? 2 : 0);
+  set('aed', local / fx.perAed, 1);
+  set('inr', (local / 100) * fx.inrPer100, 0);
+});
 
-function bindV2Events() {
-  document.addEventListener('click', async (e) => {
-    const btn = e.target.closest('[data-action]');
-    if (!btn) return;
-    const action = btn.dataset.action;
-
-    if (action === 'switch-quick-trip') {
-      const nextId = btn.dataset.id;
-      if (!nextId || !workspace.trips?.[nextId]) return;
-      workspace.activeTripId = nextId;
-      prefs.phaseFilter = 'ALL';
-      prefs.poolPrioFilter = 'ALL';
-      prefs.simDay = 'live';
-      prefs.aiDayNum = 1;
-      uiState.swapSource = null;
-      savePrefs();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
-      renderAll();
-      if (document.getElementById('view-veg').classList.contains('is-active')) {
-        updateCurrencyInputs('thb', getTripRateConfig(getActiveTrip()).sampleLocal, true);
-      }
-      return;
-    }
-
-    if (action === 'open-new-trip-v2') {
-      openTripSwitcherModal();
-      return;
-    }
-
-    if (action === 'smart-suggest') {
-      openSmartSuggestModal(btn.dataset.slotId, btn.dataset.day ? Number(btn.dataset.day) : null, btn.dataset.win || null);
-      return;
-    }
-
-    if (action === 'apply-smart-suggestion') {
-      const slotId = btn.dataset.slotId;
-      const idx = Number(btn.dataset.sugIdx);
-      const sug = uiState.modalSlotSuggestions?.slotId === slotId ? uiState.modalSlotSuggestions.suggestions[idx] : null;
-      if (!sug) return;
-      const trip = getActiveTrip();
-      uiState.lastSlotUndo = {
-        tripId: trip.id,
-        slotId,
-        previousTrip: structuredClone(trip)
-      };
-      const updatedTrip = applySmartSuggestion(trip, slotId, sug, prefs.actor);
-      const nextWs = structuredClone(workspace);
-      nextWs.trips[trip.id] = updatedTrip;
-      await commitWorkspaceV2(nextWs, `Applied "${sug.title.slice(0, 32)}"! (Undo inside AI modal)`);
-      openSmartSuggestModal(slotId);
-      return;
-    }
-
-    if (action === 'undo-slot-replace') {
-      if (!uiState.lastSlotUndo?.previousTrip) return;
-      const { tripId, slotId, previousTrip } = uiState.lastSlotUndo;
-      const nextWs = structuredClone(workspace);
-      nextWs.trips[tripId] = structuredClone(previousTrip);
-      uiState.lastSlotUndo = null;
-      await commitWorkspaceV2(nextWs, 'Reverted slot back to previous activity.');
-      openSmartSuggestModal(slotId);
-      return;
-    }
-
-    if (action === 'ask-phone-ai-for-slot') {
-      prefs.activeTab = 'os';
-      prefs.aiPreset = 'rain_heat';
-      prefs.aiDayNum = Number(btn.dataset.day || 1);
-      savePrefs();
-      closeModal();
-      renderAll();
-      return;
-    }
-
-    if (action === 'toggle-core-pack') {
-      const nextWs = toggleCorePackingItem(workspace, btn.dataset.id, prefs.actor);
-      await commitWorkspaceV2(nextWs);
-      return;
-    }
-
-    if (action === 'delete-core-pack') {
-      const nextWs = deleteCorePackingItem(workspace, btn.dataset.id);
-      await commitWorkspaceV2(nextWs, 'Removed item from Universal Core.');
-      return;
-    }
-
-    if (action === 'reset-core-ticks') {
-      const nextWs = resetCorePackingTicks(workspace, prefs.actor);
-      await commitWorkspaceV2(nextWs, 'Reset all ticks for your next trip (all core items kept).');
-      return;
-    }
-
-    if (action === 'toggle-pack-unpacked') {
-      prefs.packShowUnpackedOnly = !prefs.packShowUnpackedOnly;
-      savePrefs();
-      renderPackView();
-      return;
-    }
-
-    if (action === 'toggle-extra-pack') {
-      const trip = getActiveTrip();
-      const nextWs = structuredClone(workspace);
-      nextWs.trips[trip.id] = toggleTripExtraPacking(trip, btn.dataset.id, prefs.actor);
-      await commitWorkspaceV2(nextWs);
-      return;
-    }
-
-    if (action === 'toggle-todo') {
-      const trip = getActiveTrip();
-      const nextWs = structuredClone(workspace);
-      nextWs.trips[trip.id] = toggleTripTodo(trip, btn.dataset.id, prefs.actor);
-      await commitWorkspaceV2(nextWs);
-      return;
-    }
-
-    if (action === 'delete-todo') {
-      const trip = getActiveTrip();
-      const nextWs = structuredClone(workspace);
-      nextWs.trips[trip.id] = deleteTripTodo(trip, btn.dataset.id);
-      await commitWorkspaceV2(nextWs, 'Task removed.');
-      return;
-    }
-
-    if (action === 'export-ics') {
-      const trip = getActiveTrip();
-      const ics = exportTripToIcs(trip);
-      downloadFile(`${trip.id || 'trip'}-itinerary.ics`, ics, 'text/calendar;charset=utf-8');
-      showToast(`Exported ${trip.name} Calendar (.ics)`);
-      return;
-    }
-
-    if (action === 'sync-connectors-now') {
-      await syncLiveConnectorsNow();
-      return;
-    }
-
-    if (action === 'reset-active-trip-v2') {
-      const trip = getActiveTrip();
-      const fresh = getSeedTrips().find((t) => t.id === trip.id);
-      if (!fresh) return;
-      const nextWs = structuredClone(workspace);
-      nextWs.trips[trip.id] = fresh;
-      await commitWorkspaceV2(nextWs, `Reset ${fresh.name} to latest verified seed.`);
-    }
-  });
-
-  document.addEventListener('change', async (e) => {
-    const toggle = e.target.closest('[data-action="toggle-connector-perm"]');
-    if (toggle) {
-      await toggleConnectorPermission(toggle.dataset.channel, Boolean(toggle.checked));
-    }
-  });
-
-  document.addEventListener('input', (e) => {
-    const id = e.target?.id;
-    if (id === 'rate-thb-aed' || id === 'rate-inr-thb') {
-      const trip = getActiveTrip();
-      const cur = trip?.currency || 'THB';
-      const perAed = Number(document.getElementById('rate-thb-aed')?.value || 0);
-      const inrPer100 = Number(document.getElementById('rate-inr-thb')?.value || 0);
-      prefs.ratesByCurrency = prefs.ratesByCurrency || {};
-      prefs.ratesByCurrency[cur] = {
-        perAed: perAed > 0 ? perAed : getTripRateConfig(trip).perAed,
-        inrPer100: inrPer100 > 0 ? inrPer100 : getTripRateConfig(trip).inrPer100
-      };
-      if (cur === 'THB') {
-        prefs.rates.thbPerAed = prefs.ratesByCurrency[cur].perAed;
-        prefs.rates.inrPer100Thb = prefs.ratesByCurrency[cur].inrPer100;
-      }
-      savePrefs();
-      const curLocal = Number(document.getElementById('conv-thb')?.value || getTripRateConfig(trip).sampleLocal);
-      updateCurrencyInputs('thb', curLocal, true);
-    }
-  });
-
-  document.addEventListener('submit', async (e) => {
-    const form = e.target;
-    if (!form) return;
-
-    if (form.id === 'form-add-core-pack') {
-      e.preventDefault();
-      const textEl = document.getElementById('input-core-pack-text');
-      const catEl = document.getElementById('select-core-pack-cat');
-      const nextWs = addCorePackingItem(
-        workspace,
-        { text: textEl?.value || '', category: catEl?.value || 'Custom' },
-        prefs.actor
-      );
-      if (textEl) textEl.value = '';
-      await commitWorkspaceV2(nextWs, 'Added to Universal Core Packing List.');
-      return;
-    }
-
-    if (form.id === 'form-add-extra-pack') {
-      e.preventDefault();
-      const trip = getActiveTrip();
-      const textEl = document.getElementById('input-extra-pack-text');
-      const nextWs = structuredClone(workspace);
-      nextWs.trips[trip.id] = addTripExtraPacking(trip, { text: textEl?.value || '' }, prefs.actor);
-      if (textEl) textEl.value = '';
-      await commitWorkspaceV2(nextWs, `Added to ${trip.flag || ''} extras.`);
-      return;
-    }
-
-    if (form.id === 'form-add-todo') {
-      e.preventDefault();
-      const textEl = document.getElementById('input-todo-text');
-      const tagEl = document.getElementById('select-todo-tag');
-      const trip = getActiveTrip();
-      const nextWs = structuredClone(workspace);
-      nextWs.trips[trip.id] = addTripTodo(
-        trip,
-        { text: textEl?.value || '', tag: tagEl?.value || 'Prep', priority: tagEl?.value === 'Urgent' ? 'high' : 'normal' },
-        prefs.actor
-      );
-      if (textEl) textEl.value = '';
-      await commitWorkspaceV2(nextWs, 'Action task added.');
-      return;
-    }
-
-    if (form.id === 'form-inline-edit-slot') {
-      e.preventDefault();
-      const slotId = form.dataset.slotId;
-      const trip = getActiveTrip();
-      uiState.lastSlotUndo = {
-        tripId: trip.id,
-        slotId,
-        previousTrip: structuredClone(trip)
-      };
-      const updatedTrip = updateSlotInline(
-        trip,
-        slotId,
-        {
-          title: document.getElementById('edit-slot-title')?.value,
-          zone: document.getElementById('edit-slot-zone')?.value,
-          timeRange: document.getElementById('edit-slot-time')?.value,
-          vegSpot: document.getElementById('edit-slot-veg')?.value,
-          cashAlert: document.getElementById('edit-slot-cash')?.value,
-          details: document.getElementById('edit-slot-details')?.value
-        },
-        prefs.actor
-      );
-      const nextWs = structuredClone(workspace);
-      nextWs.trips[trip.id] = updatedTrip;
-      closeModal();
-      await commitWorkspaceV2(nextWs, 'Slot updated & synced!');
-      return;
-    }
-
-    if (form.id === 'form-parse-voucher') {
-      e.preventDefault();
-      const txt = document.getElementById('input-parse-voucher')?.value || '';
-      const target = document.getElementById('select-parse-target-trip')?.value || 'AUTO';
-      await handleParseVoucherSubmit(txt, target);
-    }
-  });
-}
-
-// ---------------- Boot ----------------
-function boot() {
-  ensureWorkspaceUpgraded();
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+document.addEventListener('submit', (ev) => {
+  const form = ev.target;
+  const kind = form.dataset.form;
+  if (!kind) return;
+  ev.preventDefault();
+  const data = Object.fromEntries(new FormData(form).entries());
+  const t = trip();
+  if (kind === 'add-stop') {
+    const ps = E.parseStopText(data.title || '');
+    if (!ps.title) return;
+    const day = form.dataset.day === 'pool' ? null : Number(form.dataset.day);
+    commitTrip(E.addStop(t, { day, title: ps.title, time: ps.time, when: ps.when, note: ps.note }, who()));
+    ui.addingDay = form.dataset.day === 'pool' ? 'pool' : day;
+    render();
+  } else if (kind === 'add-todo') {
+    commitTrip(E.addTodo(t, { text: data.text, due: data.due }, who()));
+  } else if (kind === 'add-extra') {
+    commitTrip(E.addExtra(t, data.text, who()));
+  } else if (kind === 'add-core') {
+    commitWs(E.addCorePacking(ws, { text: data.text, category: data.category }, who()));
   }
-  bindEvents();
-  bindV2Events();
-  renderAll();
-  pullRemoteWorkspace();
-  startLivePolling();
-  setInterval(renderNowStrip, 30000);
+});
+
+document.addEventListener('focusout', (ev) => {
+  if (ev.target.closest?.('.add-stop')) {
+    setTimeout(() => {
+      const a = document.activeElement;
+      if (!a || !a.closest('.add-stop')) {
+        ui.addingDay = null;
+        render();
+      }
+    }, 150);
+  } else if (ui.needsRender) {
+    setTimeout(() => { if (canRenderNow()) render(); }, 50);
+  }
+});
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    if (!$('#fullscreen').hidden) $('#fullscreen').hidden = true;
+    else if (ui.sheet) closeSheet();
+    else if (ui.addingDay != null) { ui.addingDay = null; render(); }
+  }
+});
+
+$('#fullscreen').addEventListener('click', () => { $('#fullscreen').hidden = true; });
+document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => { prefs.tab = b.dataset.tab; savePrefs(); window.scrollTo(0, 0); render(); }));
+$('#trip-pill').addEventListener('click', () => {
+  const trips = Object.values(ws.trips).sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
+  openSheet(`<h2>Trips</h2><div class="card" style="box-shadow:none;border:1px solid var(--line)">${trips.map((x) => `<button class="list-btn" data-act="switch-trip" data-id="${esc(x.id)}"><span style="font-size:22px">${esc(x.flag || '🌍')}</span><span class="grow"><div><b>${esc(x.name)}</b></div><div class="sub">${esc(tripDates(x))}</div></span>${x.id === trip().id ? '<span class="pill pill-accent">Open</span>' : ''}</button>`).join('')}</div>
+    <button class="btn btn-block" data-act="import" data-mode="new">+ New trip from a plan</button>`, 'trips');
+});
+$('#who-pill').addEventListener('click', () => {
+  const list = trip().travelers || ['Karan', 'Radhika'];
+  prefs.who = list[(list.indexOf(prefs.who) + 1) % list.length] || list[0];
+  savePrefs();
+  render();
+  toast(`This phone is ${prefs.who}`);
+});
+$('#sync-pill').addEventListener('click', () => { pull(true); });
+
+// ------------------------------------------------------------------ drag and drop
+// Long-press a stop (or grab its handle) and drop it on another stop to swap places,
+// on a day to add it there, or on Ideas to set it aside.
+const LONG_PRESS_MS = 280;
+let pending = null;
+
+document.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+  const row = ev.target.closest('.stop');
+  if (!row || ev.target.closest('.check')) return;
+  const onHandle = Boolean(ev.target.closest('[data-handle]'));
+  pending = { row, id: row.dataset.stop, x: ev.clientX, y: ev.clientY, pointerId: ev.pointerId, onHandle, type: ev.pointerType };
+  if (onHandle) {
+    ev.preventDefault();
+    startDrag(ev);
+  } else if (ev.pointerType !== 'mouse') {
+    pending.timer = setTimeout(() => { if (pending) startDrag({ clientX: pending.x, clientY: pending.y }); }, LONG_PRESS_MS);
+  }
+});
+
+document.addEventListener('pointermove', (ev) => {
+  if (ui.drag) {
+    ev.preventDefault();
+    moveDrag(ev.clientX, ev.clientY);
+    return;
+  }
+  if (!pending) return;
+  const dist = Math.hypot(ev.clientX - pending.x, ev.clientY - pending.y);
+  if (pending.type === 'mouse' && dist > 6) startDrag(ev);
+  else if (pending.type !== 'mouse' && dist > 10) cancelPending();
+}, { passive: false });
+
+document.addEventListener('pointerup', () => {
+  if (ui.drag) endDrag();
+  cancelPending();
+});
+document.addEventListener('pointercancel', () => {
+  if (ui.drag) endDrag(true);
+  cancelPending();
+});
+document.addEventListener('touchmove', (ev) => { if (ui.drag) ev.preventDefault(); }, { passive: false });
+document.addEventListener('contextmenu', (ev) => { if (ui.drag || ev.target.closest('.stop')) ev.preventDefault(); });
+
+function cancelPending() {
+  if (pending?.timer) clearTimeout(pending.timer);
+  pending = null;
 }
 
-boot();
+function startDrag(ev) {
+  if (!pending || ui.drag) return;
+  const { row, id } = pending;
+  if (pending.timer) clearTimeout(pending.timer);
+  const rect = row.getBoundingClientRect();
+  const ghost = row.cloneNode(true);
+  ghost.classList.add('drag-ghost');
+  ghost.style.width = `${rect.width}px`;
+  ghost.style.left = `${rect.left}px`;
+  ghost.style.top = `${rect.top}px`;
+  document.body.appendChild(ghost);
+  row.classList.add('is-drag-source');
+  document.body.classList.add('is-dragging');
+  ui.drag = { id, ghost, row, offX: (ev.clientX ?? rect.left) - rect.left, offY: (ev.clientY ?? rect.top) - rect.top, target: null, y: ev.clientY ?? rect.top };
+  pending = null;
+  navigator.vibrate?.(12);
+  autoScroll();
+}
 
+function moveDrag(x, y) {
+  const d = ui.drag;
+  d.y = y;
+  d.ghost.style.top = `${y - d.offY}px`;
+  const under = document.elementFromPoint(x, y);
+  let target = null;
+  const stopEl = under?.closest?.('.stop');
+  if (stopEl && stopEl !== d.row && !stopEl.classList.contains('drag-ghost')) {
+    target = { type: 'stop', id: stopEl.dataset.stop, el: stopEl };
+  } else {
+    const zone = under?.closest?.('[data-zone]');
+    if (zone) target = { type: zone.dataset.zone, day: zone.dataset.day ? Number(zone.dataset.day) : null, el: zone };
+  }
+  if (d.target?.el !== target?.el) {
+    d.target?.el.classList.remove('is-drop-target', 'drop-target-zone');
+    if (target) target.el.classList.add(target.type === 'stop' ? 'is-drop-target' : 'drop-target-zone');
+  }
+  d.target = target;
+}
+
+function autoScroll() {
+  if (!ui.drag) return;
+  const y = ui.drag.y;
+  const h = window.innerHeight;
+  const edge = 90;
+  if (y < edge + 40) window.scrollBy(0, -Math.ceil((edge + 40 - y) / 6));
+  else if (y > h - edge - 64) window.scrollBy(0, Math.ceil((y - (h - edge - 64)) / 6));
+  requestAnimationFrame(autoScroll);
+}
+
+function endDrag(cancelled = false) {
+  const d = ui.drag;
+  ui.drag = null;
+  d.ghost.remove();
+  d.row.classList.remove('is-drag-source');
+  d.target?.el.classList.remove('is-drop-target', 'drop-target-zone');
+  document.body.classList.remove('is-dragging');
+  ui.dragJustEnded = true;
+  setTimeout(() => { ui.dragJustEnded = false; }, 60);
+  const t = trip();
+  const src = t.stops?.[d.id];
+  if (cancelled || !d.target || !src) { if (ui.needsRender) render(); return; }
+  if (d.target.type === 'stop') {
+    const other = t.stops[d.target.id];
+    commitTrip(E.swapStops(t, d.id, d.target.id, who()), `Swapped with ${other.title.slice(0, 28)}`);
+  } else if (d.target.type === 'pool') {
+    commitTrip(E.moveStop(t, d.id, null, who()), 'Moved to Ideas');
+  } else if (d.target.type === 'day' && d.target.day !== src.day) {
+    commitTrip(E.moveStop(t, d.id, d.target.day, who()), `Moved to ${E.dayLabel(t, d.target.day)}`);
+  } else if (ui.needsRender) {
+    render();
+  }
+}
+
+// ------------------------------------------------------------------ boot
+async function loadDrafts() {
+  try {
+    const mod = await import('/data/drafts/index.mjs');
+    ui.drafts = Array.isArray(mod.draftTrips) ? mod.draftTrips : [];
+    if (prefs.tab === 'more') render();
+  } catch {
+    ui.drafts = [];
+  }
+}
+
+if (!ws.trips[prefs.tripId]) prefs.tripId = Object.keys(ws.trips)[0];
+render();
+startSync();
+loadDrafts();

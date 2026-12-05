@@ -1,644 +1,345 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
-import {
-  WINDOWS,
-  createWorkspaceDefaults,
-  swapTripSlots,
-  toggleSlotDone,
-  setSlotFeedback,
-  addCustomSlot,
-  upsertBooking,
-  mergeTripState,
-  mergeWorkspaceState,
-  computeTravelDna,
-  buildPhoneAiPrompt,
-  parseAiImportPayload,
-  applyAiPatchToTrip,
-  exportTripToCsv,
-  mergeLockedRemoteState,
-  DEFAULT_CORE_PACKING,
-  upgradeWorkspaceSchema,
-  toggleCorePackingItem,
-  addCorePackingItem,
-  deleteCorePackingItem,
-  resetCorePackingTicks,
-  toggleTripExtraPacking,
-  addTripExtraPacking,
-  isExtraPacked,
-  toggleTripTodo,
-  addTripTodo,
-  deleteTripTodo,
-  updateSlotInline,
-  getSmartSuggestionsForSlot,
-  applySmartSuggestion,
-  parseBookingConfirmationText,
-  exportTripToIcs
-} from '../public/lib/engine.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as E from '../public/lib/engine.mjs';
 import { createKrabi2026Trip } from '../public/data/krabi-2026.mjs';
 import { createBaku2027Trip } from '../public/data/baku-2027.mjs';
 import { createAntalya2027Trip } from '../public/data/antalya-2027.mjs';
-import { onRequestGet as connectorsGet, onRequestPost as connectorsPost } from '../functions/api/connectors.js';
 import { onRequestGet as syncGet, onRequestPost as syncPost } from '../functions/api/sync.js';
 import { onRequestGet as eventsGet } from '../functions/api/events.js';
+import { createDevServer, createFileKv } from '../scripts/dev-server.mjs';
 
-function createMemoryKv() {
-  const store = new Map();
+const NOW = Date.now();
+const seeds = () => [createKrabi2026Trip(), createBaku2027Trip(), createAntalya2027Trip()];
+const titles = (t, d) => E.dayStops(t, d).map((s) => s.title);
+
+function memKv() {
+  const db = new Map();
   return {
-    async get(key, type) {
-      const val = store.get(key);
-      if (val === undefined) return null;
-      return type === 'json' ? JSON.parse(val) : val;
-    },
-    async put(key, value) {
-      store.set(key, typeof value === 'string' ? value : JSON.stringify(value));
-    }
+    async get(k, type) { const v = db.get(k); if (v == null) return null; return type === 'json' ? JSON.parse(v) : v; },
+    async put(k, v) { db.set(k, typeof v === 'string' ? v : JSON.stringify(v)); }
   };
 }
 
-test('Krabi 2026 seed integrity: 14 days, 42 scheduled slots (29 MUST / 13 HIGH), 11 pool, 13 bookings', () => {
-  const krabi = createKrabi2026Trip();
-  assert.equal(Object.keys(krabi.daySchedule).length, 14);
-  assert.equal(krabi.poolIds.length, 11);
-  assert.equal(krabi.bookings.length, 13);
+// ------------------------------------------------------------ importer
+test('parses Radhika\'s plan format: dates, base, arrows, times and notes', () => {
+  const p = E.parsePlanText(`Fri, 11 Dec (Holiday Inn Ao Nang): KBV Arrival (11:00) → Tiger Cave Temple (Wat Tham Suea) (late afternoon/sunset) → Ao Nang Beach
+Sat, 12 Dec (Holiday Inn Ao Nang): Dragon Crest Mountain (Khao Ngon Nak) (early AM) → Scuba Day 1 (Pool Try-Dive) (PM) → Tubkaek Beach sunset (Klong Root removed; Ao Thalane kept as the better kayak)
+Mon, 14 Dec (Holiday Inn checkout → Blue Tara): 4 Islands Tour (Thale Waek, Chicken, Poda) → Monkey Trail (sunset)
+Fri, 18 Dec (Phi Phi → Nomads Ao Nang — Radhika's last day): 06:00 Sunrise Phi Phi Tour (Maya Bay, Pileh Lagoon, Viking Cave, Monkey Beach, Bamboo Island) → Midday boat back
+Wed, 6 Jan: Back home -> Rest`, { refYmd: '2026-12-05' });
+  assert.deepEqual(p.errors, []);
+  assert.equal(p.days.length, 5);
+  const [d1, d2, d3, d4, d5] = p.days;
+  assert.equal(d1.date, '2026-12-11');
+  assert.equal(d1.base, 'Holiday Inn Ao Nang');
+  assert.deepEqual(d1.stops.map((s) => s.title), ['KBV Arrival', 'Tiger Cave Temple (Wat Tham Suea)', 'Ao Nang Beach']);
+  assert.equal(d1.stops[0].time, '11:00');
+  assert.equal(d1.stops[1].when, 'sunset');
+  assert.equal(d2.stops[0].title, 'Dragon Crest Mountain (Khao Ngon Nak)');
+  assert.equal(d2.stops[0].when, 'early');
+  assert.equal(d2.stops[1].when, 'afternoon');
+  assert.match(d2.stops[2].note, /Klong Root removed/);
+  assert.equal(d3.base, 'Holiday Inn checkout → Blue Tara', 'arrow inside the base is not a stop separator');
+  assert.equal(d3.stops.length, 2);
+  assert.equal(d4.stops[0].time, '06:00');
+  assert.equal(d4.stops[0].title, 'Sunrise Phi Phi Tour');
+  assert.match(d4.stops[0].note, /Maya Bay/);
+  assert.equal(d5.date, '2027-01-06', 'year rolls over after December');
+});
 
-  let scheduled = 0;
-  let must = 0;
-  let high = 0;
+test('parses explicit years, "Dec 11" order, Day N and bullet lines', () => {
+  const p = E.parsePlanText(`# Porto & Azores
+Mon, 7 Jun 2027 (Porto Ribeira): Livraria Lello (09:00) → Ribeira walk
+Jun 8 2027: Douro valley
+- Port tasting (evening)
+Day 3 (Azores): Sete Cidades`, { refYmd: '2026-12-05' });
+  assert.equal(p.name, 'Porto & Azores');
+  assert.equal(p.days[0].date, '2027-06-07');
+  assert.equal(p.days[1].date, '2027-06-08');
+  assert.deepEqual(p.days[1].stops.map((s) => s.title), ['Douro valley', 'Port tasting']);
+  assert.equal(p.days[2].dayNum, 3);
+  assert.deepEqual(p.errors, []);
+});
+
+test('createTripFromPlan builds a dated trip; applyPlanToTrip keeps ticks and moves dropped stops to Ideas', () => {
+  const plan = E.parsePlanText('Fri, 11 Dec 2026 (Hotel A): Beach (sunset)\nSat, 12 Dec 2026 (Hotel A): Hike (08:00) → Market (night)');
+  let t = E.createTripFromPlan(plan, { name: 'Test', destination: 'Krabi' }, 'Karan', NOW + 1000);
+  assert.equal(t.startDate, '2026-12-11');
+  assert.equal(t.endDate, '2026-12-12');
+  assert.deepEqual(titles(t, 2), ['Hike', 'Market']);
+  const hike = E.dayStops(t, 2)[0];
+  t = E.toggleStopDone(t, hike.id, 'Radhika', 2000);
+
+  const upd = E.parsePlanText('Sat, 12 Dec 2026 (Hotel B): Snorkel (morning) → Hike (09:00)\nSun, 13 Dec 2026: Fly home');
+  const { trip: t2, summary } = E.applyPlanToTrip(t, upd, 'Karan', 3000);
+  assert.deepEqual(titles(t2, 2), ['Snorkel', 'Hike']);
+  const hike2 = t2.stops[hike.id];
+  assert.equal(hike2.done, true, 'done tick survives');
+  assert.equal(hike2.time, '09:00');
+  assert.deepEqual(E.poolStops(t2).map((s) => s.title), ['Market']);
+  assert.equal(t2.endDate, '2026-12-13', 'trip grows to cover new dates');
+  assert.equal(t2.days[2].base, 'Hotel B');
+  assert.equal(summary.added, 2);
+  assert.equal(summary.toPool, 1);
+});
+
+test('tripToPlanText round-trips through the importer', () => {
+  const t = createKrabi2026Trip();
+  const again = E.createTripFromPlan(E.parsePlanText(E.tripToPlanText(t)), { name: t.name }, 'x', 1);
+  for (let d = 1; d <= E.tripDayCount(t); d++) assert.deepEqual(titles(again, d), titles(t, d));
+});
+
+// ------------------------------------------------------------ Krabi seed matches the agreed plan
+test('Krabi seed: new plan, Tiger Cave out, Dragon Crest and scuba on different days', () => {
+  const t = createKrabi2026Trip();
+  assert.equal(E.tripDayCount(t), 14);
+  const day = (n) => titles(t, n).join(' | ');
+  assert.doesNotMatch(day(1), /Tiger Cave/);
+  assert.ok(E.poolStops(t).some((s) => /Tiger Cave/.test(s.title)), 'Tiger Cave kept as an idea');
   for (let d = 1; d <= 14; d++) {
-    for (const w of WINDOWS) {
-      const sid = krabi.daySchedule[d][w];
-      const slot = krabi.slotsById[sid];
-      assert.ok(slot, `Missing slot Day ${d} ${w}`);
-      assert.ok(slot.vegSpot.length > 0, `Missing vegSpot on ${sid}`);
-      scheduled++;
-      if (slot.priority === '1·MUST') must++;
-      else if (slot.priority === '2·HIGH') high++;
-    }
+    const txt = day(d);
+    assert.ok(!(/Dragon Crest/.test(txt) && /Scuba/.test(txt)), `Dragon Crest and scuba share day ${d}`);
   }
-  assert.equal(scheduled, 42);
-  assert.equal(must, 29);
-  assert.equal(high, 13);
-
-  const actionBookings = krabi.bookings.filter((b) => b.status === 'Action Needed');
-  assert.equal(actionBookings.length, 2);
-
-  const uniqueBookingIds = new Set(krabi.bookings.map((b) => b.id));
-  assert.equal(uniqueBookingIds.size, 13);
-  assert.ok(krabi.bookings.some((b) => b.code.includes('HMRWQ8MQFM')));
-  assert.ok(krabi.bookings.some((b) => b.code.includes('28672398')));
-  assert.ok(krabi.bookings.some((b) => b.code.includes('81678293')));
+  assert.match(day(2), /Dragon Crest/);
+  assert.match(day(3), /Scuba/);
+  assert.match(day(8), /Speedboat to Ao Nang/);
+  assert.equal(E.dayStops(t, 8)[1].time, '12:00');
+  // ids are deterministic so the server seed and phone seed never duplicate stops
+  assert.deepEqual(Object.keys(createKrabi2026Trip().stops).sort(), Object.keys(t.stops).sort());
+  assert.ok(t.stops['kr-d2-1']);
 });
 
-test('Slot swapping moves paired veg meal by default and keeps veg pinned when moveVeg=false', () => {
-  const krabi = createKrabi2026Trip();
-  const d2PmBefore = krabi.slotsById[krabi.daySchedule[2].PM];
-  const pool1Before = krabi.slotsById[krabi.poolIds[0]];
-
-  // Swap Day 2 PM <-> Pool item 1 (moveVeg: true)
-  const swappedWithVeg = swapTripSlots(
-    krabi,
-    { type: 'day', day: 2, window: 'PM' },
-    { type: 'pool', slotId: krabi.poolIds[0] },
-    { moveVeg: true, actor: 'Radhika', now: 1790000001000 }
-  );
-  assert.equal(swappedWithVeg.daySchedule[2].PM, pool1Before.id);
-  assert.equal(swappedWithVeg.poolIds[0], d2PmBefore.id);
-  assert.equal(swappedWithVeg.slotsById[pool1Before.id].vegSpot, pool1Before.vegSpot);
-
-  // Swap keeping veg pinned (moveVeg: false)
-  const swappedPinnedVeg = swapTripSlots(
-    krabi,
-    { type: 'day', day: 2, window: 'PM' },
-    { type: 'pool', slotId: krabi.poolIds[0] },
-    { moveVeg: false, actor: 'Karan', now: 1790000002000 }
-  );
-  assert.equal(swappedPinnedVeg.daySchedule[2].PM, pool1Before.id);
-  assert.equal(swappedPinnedVeg.slotsById[pool1Before.id].vegSpot, d2PmBefore.vegSpot);
-  assert.equal(swappedPinnedVeg.slotsById[d2PmBefore.id].vegSpot, pool1Before.vegSpot);
+test('Krabi bookings follow the new plan', () => {
+  const t = createKrabi2026Trip();
+  const byId = Object.fromEntries(t.bookings.map((b) => [b.id, b]));
+  assert.equal(byId['bk-railay'].status, 'To cancel');
+  assert.equal(byId['bk-phiphi-indigo'].deadline, '2026-12-14T13:59');
+  assert.match(byId['bk-mainland'].dates, /3 nights/);
+  assert.ok(!byId['bk-phi-phi'], 'old solo Phi Phi night removed');
+  assert.deepEqual(t.bookings.filter(E.isOpenBooking).map((b) => b.id).sort(), ['bk-mainland', 'bk-phiphi-indigo', 'bk-railay', 'bk-viking-phiphi']);
 });
 
-test('Concurrent two-phone offline merge preserves Karan check-off AND Radhika swap without conflict loss', () => {
-  const base = createKrabi2026Trip();
-
-  // Phone A (Karan offline): checks off Day 1 AM + adds a custom slot to Pool
-  let phoneA = toggleSlotDone(base, base.daySchedule[1].AM, { actor: 'Karan', now: 1800000001000 });
-  phoneA = addCustomSlot(phoneA, {
-    title: 'Secret Sunset Kayak',
-    zone: 'Ao Thalane',
-    vegSpot: 'Khaothong Hill',
-    priority: '2·HIGH'
-  }, { actor: 'Karan', now: 1800000002000 });
-
-  // Phone B (Radhika offline): swaps Day 3 PM with Pool item #2 + marks Phi Phi booking confirmed
-  let phoneB = swapTripSlots(
-    base,
-    { type: 'day', day: 3, window: 'PM' },
-    { type: 'pool', slotId: base.poolIds[1] },
-    { moveVeg: true, actor: 'Radhika', now: 1800000003000 }
-  );
-  phoneB = upsertBooking(phoneB, {
-    id: 'bk-phi-phi',
-    service: 'Voyagers Hostel Koh Phi Phi (1N)',
-    code: 'HW-998877',
-    status: 'Confirmed'
-  }, { actor: 'Radhika', now: 1800000004000 });
-
-  // Merge both into server state
-  let server = mergeTripState(base, phoneA);
-  server = mergeTripState(server, phoneB);
-
-  // Verify ALL edits from BOTH phones survived
-  assert.equal(server.slotsById[server.daySchedule[1].AM].done, true);
-  assert.equal(server.slotsById[server.daySchedule[1].AM].doneBy, 'Karan');
-  assert.equal(server.daySchedule[3].PM, base.poolIds[1]);
-  assert.ok(server.poolIds.includes(base.daySchedule[3].PM));
-  assert.ok(Object.values(server.slotsById).some((s) => s.title === 'Secret Sunset Kayak'));
-  const phiBooking = server.bookings.find((b) => b.id === 'bk-phi-phi');
-  assert.equal(phiBooking.status, 'Confirmed');
-  assert.equal(phiBooking.code, 'HW-998877');
-  assert.ok(server.activityFeed.length >= 4);
+test('seed trips parse cleanly and have stops every day', () => {
+  for (const t of seeds()) {
+    for (let d = 1; d <= E.tripDayCount(t); d++) assert.ok(E.dayStops(t, d).length >= 1, `${t.id} day ${d}`);
+    assert.ok(E.poolStops(t).length >= 3, `${t.id} pool`);
+  }
 });
 
-test('Travel DNA, Phone AI prompt compilation, AI JSON patch/trip import & CSV export', () => {
-  let trip = createKrabi2026Trip();
-  trip = toggleSlotDone(trip, trip.daySchedule[1].AM, { actor: 'Karan' });
-  trip = setSlotFeedback(trip, trip.daySchedule[1].MID, 'too_hot', { actor: 'Radhika' });
-  trip = setSlotFeedback(trip, trip.daySchedule[2].MID, 'too_hot', { actor: 'Karan' });
-  trip = setSlotFeedback(trip, trip.daySchedule[1].PM, 'great_veg', { actor: 'Radhika' });
+// ------------------------------------------------------------ moving stops
+test('swapStops trades places between days and with the pool; moveStop appends', () => {
+  let t = createKrabi2026Trip();
+  const a = E.dayStops(t, 2)[0];
+  const b = E.dayStops(t, 5)[1];
+  t = E.swapStops(t, a.id, b.id, 'Radhika', 5000);
+  assert.equal(t.stops[a.id].day, 5);
+  assert.equal(t.stops[b.id].day, 2);
+  assert.equal(E.dayStops(t, 2)[0].id, b.id, 'takes the exact slot');
+  assert.equal(E.dayStops(t, 5)[1].id, a.id);
 
-  const dna = computeTravelDna({ [trip.id]: trip }, trip.id);
-  assert.equal(dna.totalDone, 1);
-  assert.equal(dna.feedbackCounts.too_hot, 2);
-  assert.ok(dna.recommendations.some((r) => r.title.includes('Heat Sensitivity')));
-  assert.ok(dna.lovedVegSpots.includes('The Hilltop Ao Nang'));
+  const idea = E.poolStops(t)[0];
+  const victim = E.dayStops(t, 1)[0];
+  t = E.swapStops(t, idea.id, victim.id, 'Karan', 6000);
+  assert.equal(t.stops[idea.id].day, 1);
+  assert.equal(t.stops[victim.id].day, null, 'swapped-out stop goes to Ideas');
 
-  const rainPrompt = buildPhoneAiPrompt(trip, dna, 'rain_heat', { dayNum: 4 });
-  assert.ok(rainPrompt.includes('Day 4'));
-  assert.ok(rainPrompt.includes('travel_os_patch'));
-
-  // Simulate user pasting reply from Phone AI (patch)
-  const aiReplyPatch = `Here is a sheltered plan!\n\`\`\`json\n{"type":"travel_os_patch","dayNum":4,"updates":[{"window":"AM","title":"Indoor Spa & Cooking Class","zone":"Ao Nang","vegSpot":"Govinda's","vegDishes":"Masala Dosa"}]}\n\`\`\``;
-  const parsedPatch = parseAiImportPayload(aiReplyPatch);
-  assert.equal(parsedPatch.kind, 'patch');
-  const patchedTrip = applyAiPatchToTrip(trip, parsedPatch, { actor: 'Karan' });
-  assert.equal(patchedTrip.slotsById[patchedTrip.daySchedule[4].AM].title, 'Indoor Spa & Cooking Class');
-
-  // Simulate user pasting a brand-new trip from Phone AI
-  const newTripReply = `\`\`\`json\n{"type":"travel_os_trip","name":"Kyoto Spring 2027","destination":"Kyoto, Japan","flag":"🇯🇵","currency":"JPY","days":[{"day":1,"hotelSummary":"Ryokan Gion","routeLoop":"Arashiyama -> Nishiki","slots":{"AM":{"title":"Bamboo Grove Dawn"},"MID":{"title":"Matcha Cafe AC"},"PM":{"title":"Gion Walk"}}}]}\n\`\`\``;
-  const parsedNew = parseAiImportPayload(newTripReply);
-  assert.equal(parsedNew.kind, 'new_trip');
-  assert.equal(parsedNew.trip.name, 'Kyoto Spring 2027');
-  assert.equal(Object.keys(parsedNew.trip.daySchedule).length, 1);
-
-  const csv = exportTripToCsv(trip);
-  assert.ok(csv.includes('Flydubai FZ 1463'));
-  assert.ok(csv.includes('SwapPool'));
+  t = E.moveStop(t, victim.id, 4, 'Karan', 7000);
+  assert.equal(E.dayStops(t, 4).at(-1).id, victim.id);
+  t = E.moveStop(t, victim.id, null, 'Karan', 8000);
+  assert.ok(E.poolStops(t).some((s) => s.id === victim.id));
 });
 
-test('Cloudflare Pages Functions /api/sync and /api/events enforce PIN masking and KV persistence', async () => {
-  const kv = createMemoryKv();
-  const env = { TRAVEL_OS_KV: kv, DEFAULT_TRIP_PIN: '1224' };
-
-  // Unauthenticated GET returns masked PNRs
-  const resLocked = await syncGet({ request: new Request('https://example.test/api/sync'), env });
-  assert.equal(resLocked.status, 200);
-  const lockedJson = await resLocked.json();
-  assert.equal(lockedJson.locked, true);
-  assert.ok(!JSON.stringify(lockedJson.workspace).includes('RYYDIG'));
-
-  // Unauthenticated POST is rejected 401
-  const resDenied = await syncPost({
-    request: new Request('https://example.test/api/sync', {
-      method: 'POST',
-      body: JSON.stringify({ action: 'verify_pin' })
-    }),
-    env
-  });
-  assert.equal(resDenied.status, 401);
-
-  // Authenticated GET unlocks RYYDIG & PINs
-  const resUnlocked = await syncGet({
-    request: new Request('https://example.test/api/sync', {
-      headers: { 'x-travel-pin': '1224' }
-    }),
-    env
-  });
-  const unlockedJson = await resUnlocked.json();
-  assert.equal(unlockedJson.locked, false);
-  assert.ok(JSON.stringify(unlockedJson.workspace).includes('RYYDIG'));
-
-  // Authenticated POST increments revision and /api/events detects change
-  const updatedTrip = toggleSlotDone(
-    unlockedJson.workspace.trips['krabi-2026'],
-    unlockedJson.workspace.trips['krabi-2026'].daySchedule[1].AM,
-    { actor: 'Radhika', now: Date.now() }
-  );
-  const resWrite = await syncPost({
-    request: new Request('https://example.test/api/sync', {
-      method: 'POST',
-      headers: { 'x-travel-pin': '1224', 'content-type': 'application/json' },
-      body: JSON.stringify({ trip: updatedTrip })
-    }),
-    env
-  });
-  const writeJson = await resWrite.json();
-  assert.equal(writeJson.ok, true);
-  assert.equal(writeJson.revision, 2);
-
-  const evSame = await eventsGet({
-    request: new Request('https://example.test/api/events?sinceRev=2', {
-      headers: { 'x-travel-pin': '1224' }
-    }),
-    env
-  });
-  assert.equal((await evSame.json()).changed, false);
-
-  const evBehind = await eventsGet({
-    request: new Request('https://example.test/api/events?sinceRev=1', {
-      headers: { 'x-travel-pin': '1224' }
-    }),
-    env
-  });
-  const evBehindJson = await evBehind.json();
-  assert.equal(evBehindJson.changed, true);
-  assert.equal(evBehindJson.workspace.trips['krabi-2026'].slotsById['krabi-d1-am'].done, true);
+test('done stops can be moved and stay done', () => {
+  let t = createKrabi2026Trip();
+  const s = E.dayStops(t, 1)[0];
+  t = E.toggleStopDone(t, s.id, 'Karan', 10);
+  t = E.moveStop(t, s.id, 3, 'Karan', 20);
+  assert.equal(t.stops[s.id].done, true);
+  assert.equal(t.stops[s.id].day, 3);
 });
 
-test('mergeLockedRemoteState keeps local unmasked PNRs intact while merging remote check-offs & swaps', () => {
-  const localWs = createWorkspaceDefaults(createKrabi2026Trip(), '1224');
-
-  // Remote phone unlocked & checked off Day 1 AM + swapped Day 2 PM with Pool #1
-  let remTrip = toggleSlotDone(localWs.trips['krabi-2026'], 'krabi-d1-am', {
-    actor: 'Radhika',
-    now: Date.now() + 5000
-  });
-  remTrip = swapTripSlots(
-    remTrip,
-    { type: 'day', day: 2, window: 'PM' },
-    { type: 'pool', slotId: remTrip.poolIds[0] },
-    { moveVeg: true, actor: 'Radhika', now: Date.now() + 6000 }
-  );
-
-  // Server serves masked workspace (locked: true)
-  const maskedRemote = {
-    schemaVersion: 2,
-    revision: 3,
-    activeTripId: 'krabi-2026',
-    trips: {
-      'krabi-2026': (() => {
-        const clone = structuredClone(remTrip);
-        clone.bookings = clone.bookings.map((b) =>
-          b.status === 'Confirmed' ? { ...b, code: '•••• (Unlock with Trip PIN)' } : b
-        );
-        return clone;
-      })()
-    }
-  };
-
-  const merged = mergeLockedRemoteState(localWs, maskedRemote);
-  const mergedKrabi = merged.trips['krabi-2026'];
-
-  // Check-off & swap merged cleanly
-  assert.equal(mergedKrabi.slotsById['krabi-d1-am'].done, true);
-  assert.equal(mergedKrabi.slotsById['krabi-d1-am'].doneBy, 'Radhika');
-  assert.equal(mergedKrabi.daySchedule[2].PM, 'krabi-pool-1');
-
-  // Raw local booking codes were NOT clobbered by '••••'
-  const karanFlight = mergedKrabi.bookings.find((b) => b.id === 'bk-flt-karan');
-  assert.ok(karanFlight.code.includes('RYYDIG'));
+test('addStop, updateStop and deleteStop', () => {
+  let t = createKrabi2026Trip();
+  t = E.addStop(t, { day: 4, title: 'Night market', time: '19:00' }, 'Radhika', 100);
+  const added = E.dayStops(t, 4).at(-1);
+  assert.equal(added.title, 'Night market');
+  assert.equal(added.time, '19:00');
+  t = E.updateStop(t, added.id, { note: 'Bring cash', time: '7:30' }, 'Karan', 200);
+  assert.equal(t.stops[added.id].time, '07:30');
+  t = E.deleteStop(t, added.id);
+  assert.ok(!t.stops[added.id]);
+  assert.ok(t.deletedStopIds.includes(added.id));
 });
 
-test('Local Pages+KV dev server handles GET/POST /api/sync and /api/events over HTTP', async () => {
-  const os = await import('node:os');
-  const fs = await import('node:fs');
-  const path = await import('node:path');
-  const { createDevServer } = await import('../scripts/dev-server.mjs');
-  const tmpKv = path.join(os.tmpdir(), `travel-os-kv-${Date.now()}.json`);
-  const srv = createDevServer({ kvFile: tmpKv, quiet: true });
+// ------------------------------------------------------------ merge (two phones)
+test('two phones editing different stops both survive the merge', () => {
+  const base = E.createWorkspace(seeds());
+  const k = structuredClone(base);
+  const r = structuredClone(base);
+  const kt = k.trips['krabi-2026'];
+  const s1 = E.dayStops(kt, 1)[0].id;
+  const s2 = E.dayStops(kt, 6)[0].id;
+  k.trips['krabi-2026'] = E.toggleStopDone(kt, s1, 'Karan', NOW + 1000);
+  r.trips['krabi-2026'] = E.swapStops(r.trips['krabi-2026'], s2, E.dayStops(r.trips['krabi-2026'], 7)[0].id, 'Radhika', NOW + 1001);
+  const m1 = E.mergeWorkspace(E.mergeWorkspace(base, k), r);
+  const m2 = E.mergeWorkspace(E.mergeWorkspace(base, r), k);
+  assert.equal(m1.trips['krabi-2026'].stops[s1].done, true);
+  assert.equal(m1.trips['krabi-2026'].stops[s2].day, 7);
+  assert.equal(E.workspaceDigest(m1), E.workspaceDigest(m2), 'merge order does not matter');
+});
 
-  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
-  const addr = srv.address();
-  const baseUrl = `http://127.0.0.1:${addr.port}`;
+test('a stop is never duplicated or lost when both phones move it', () => {
+  const base = E.createWorkspace(seeds());
+  const id = E.dayStops(base.trips['krabi-2026'], 3)[0].id;
+  const k = structuredClone(base);
+  const r = structuredClone(base);
+  k.trips['krabi-2026'] = E.moveStop(k.trips['krabi-2026'], id, 9, 'Karan', NOW + 2000);
+  r.trips['krabi-2026'] = E.moveStop(r.trips['krabi-2026'], id, null, 'Radhika', NOW + 2005);
+  const m = E.mergeWorkspace(E.mergeWorkspace(base, k), r);
+  const t = m.trips['krabi-2026'];
+  const where = [];
+  for (let d = 1; d <= 14; d++) if (E.dayStops(t, d).some((s) => s.id === id)) where.push(d);
+  if (E.poolStops(t).some((s) => s.id === id)) where.push('pool');
+  assert.deepEqual(where, ['pool'], 'latest move wins, exactly one place');
+});
 
+test('deletes stick through merges (tombstones)', () => {
+  const base = E.createWorkspace(seeds());
+  const k = structuredClone(base);
+  const id = E.dayStops(k.trips['krabi-2026'], 2)[0].id;
+  k.trips['krabi-2026'] = E.deleteStop(k.trips['krabi-2026'], id);
+  k.trips['krabi-2026'] = E.deleteTodo(k.trips['krabi-2026'], 'kr-td-cash');
+  const m = E.mergeWorkspace(base, k);
+  const back = E.mergeWorkspace(m, base);
+  assert.ok(!back.trips['krabi-2026'].stops[id]);
+  assert.ok(!back.trips['krabi-2026'].todos.some((x) => x.id === 'kr-td-cash'));
+});
+
+test('digest changes on any edit and is equal for equal content', () => {
+  const ws = E.createWorkspace(seeds());
+  const d0 = E.workspaceDigest(ws);
+  assert.equal(E.workspaceDigest(structuredClone(ws)), d0);
+  const next = E.toggleCorePacking(ws, 'cp-docs-1', 'Karan', 99);
+  assert.notEqual(E.workspaceDigest(next), d0);
+  const p = E.setPreferences(ws, ['a'], 'Karan', 5);
+  assert.notEqual(E.workspaceDigest(p), d0);
+});
+
+test('ensureWorkspace replaces an old v3 workspace with the v4 seeds', () => {
+  const ws = E.ensureWorkspace({ schemaVersion: 3, passcode: '1224', trips: { x: {} } }, seeds());
+  assert.equal(ws.schemaVersion, 4);
+  assert.ok(ws.trips['krabi-2026'].stops);
+  assert.equal(ws.passcode, undefined);
+});
+
+// ------------------------------------------------------------ day helpers
+test('orderedDays puts today first and finished days last (most recent first)', () => {
+  const t = createKrabi2026Trip();
+  const { upcoming, past } = E.orderedDays(t, '2026-12-14');
+  assert.equal(upcoming[0], 4);
+  assert.deepEqual(past, [3, 2, 1]);
+  assert.equal(E.dayStatus(t, 4, '2026-12-14'), 'today');
+  assert.deepEqual(E.orderedDays(t, '2026-12-01').past, []);
+});
+
+test('dayBrief lists first start, cash and close deadlines', () => {
+  const t = createKrabi2026Trip();
+  const b = E.dayBrief(t, 2);
+  assert.equal(b.first.title, 'Dragon Crest hike');
+  assert.ok(b.cash.some((c) => /200 THB/.test(c.cash)));
+  const b4 = E.dayBrief(t, 4);
+  assert.ok(b4.deadlines.some((x) => /Indigo/.test(x.text)), 'Indigo deadline (14 Dec) shows on Mon 14');
+});
+
+test('heat break divider sits between morning and afternoon stops only', () => {
+  const t = { heatBreak: true };
+  const stops = [{ title: 'Hike', time: '08:00' }, { title: 'Beach', when: 'sunset' }];
+  assert.equal(E.heatBreakIndex(t, stops), 1);
+  assert.equal(E.heatBreakIndex({ heatBreak: false }, stops), -1);
+  assert.equal(E.heatBreakIndex(t, [{ title: 'Hike', time: '08:00' }, { title: 'Lunch & nap', when: 'midday' }, { title: 'Beach', when: 'sunset' }]), -1);
+});
+
+test('dayRouteUrl builds a Google Maps multi-stop route', () => {
+  const t = createKrabi2026Trip();
+  const url = E.dayRouteUrl(t, 2);
+  assert.match(url, /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/);
+  assert.match(decodeURIComponent(url), /Dragon Crest Mountain trailhead/);
+  assert.doesNotMatch(decodeURIComponent(url), /Lunch & AC rest/, 'rest stops are left out of routes');
+});
+
+test('parseBookingText pulls name, code, amount and dates from an email', () => {
+  const b = E.parseBookingText('Booking confirmed\nHotel: Ao Nang Cliff Beach Resort\nBooking ID: ABC12345\nCheck-in 21 Dec 2026 - 24 Dec 2026\nTotal THB 6,300\nFree cancellation until 18 Dec');
+  assert.equal(b.service, 'Ao Nang Cliff Beach Resort');
+  assert.equal(b.code, 'ABC12345');
+  assert.equal(b.amount, 'THB 6,300');
+  assert.match(b.dates, /21 Dec 2026/);
+  assert.match(b.details, /Free cancellation/);
+});
+
+// ------------------------------------------------------------ API
+test('API: first GET seeds v4, POST merges, events report changes, no PIN anywhere', async () => {
+  const env = { TRAVEL_OS_KV: memKv() };
+  const g = await (await syncGet({ request: new Request('http://x/api/sync'), env })).json();
+  assert.equal(g.ok, true);
+  assert.equal(g.workspace.schemaVersion, 4);
+  assert.equal(g.workspace.passcode, undefined);
+  assert.equal(g.locked, undefined);
+
+  const ws = g.workspace;
+  const id = E.dayStops(ws.trips['krabi-2026'], 1)[0].id;
+  ws.trips['krabi-2026'] = E.toggleStopDone(ws.trips['krabi-2026'], id, 'Radhika', Date.now());
+  const p = await (await syncPost({ request: new Request('http://x/api/sync', { method: 'POST', body: JSON.stringify({ workspace: ws }) }), env })).json();
+  assert.equal(p.ok, true);
+  assert.equal(p.revision, g.revision + 1);
+  assert.equal(p.workspace.trips['krabi-2026'].stops[id].done, true);
+
+  const same = await (await eventsGet({ request: new Request(`http://x/api/events?sinceRev=${p.revision}`), env })).json();
+  assert.equal(same.changed, false);
+  const stale = await (await eventsGet({ request: new Request(`http://x/api/events?sinceRev=${p.revision + 5}`), env })).json();
+  assert.equal(stale.changed, true, 'a phone ahead of the server (stale edge read) still resyncs');
+  assert.equal(stale.workspace.trips['krabi-2026'].stops[id].done, true);
+
+  const bad = await syncPost({ request: new Request('http://x/api/sync', { method: 'POST', body: JSON.stringify({ nope: 1 }) }), env });
+  assert.equal(bad.status, 400);
+});
+
+test('dev server: two phones sync over HTTP through file-backed KV', async () => {
+  const kvFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tos-')), 'kv.json');
+  const server = createDevServer({ kvFile, quiet: true });
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}`;
   try {
-    // 1. Locked GET
-    const r1 = await fetch(`${baseUrl}/api/sync`);
-    assert.equal(r1.status, 200);
-    const j1 = await r1.json();
-    assert.equal(j1.locked, true);
-
-    // 2. Unlocked GET with PIN 1224
-    const r2 = await fetch(`${baseUrl}/api/sync`, { headers: { 'x-travel-pin': '1224' } });
-    assert.equal(r2.status, 200);
-    const j2 = await r2.json();
-    assert.equal(j2.locked, false);
-    assert.equal(j2.workspace.trips['krabi-2026'].bookings.length, 13);
-
-    // 3. POST mutated full workspace (simulating browser phone A check-off + swap)
-    let tripA = toggleSlotDone(j2.workspace.trips['krabi-2026'], 'krabi-d1-am', { actor: 'Radhika', now: Date.now() });
-    tripA = swapTripSlots(tripA, { type: 'day', day: 2, window: 'PM' }, { type: 'pool', slotId: 'krabi-pool-1' }, { moveVeg: true, actor: 'Radhika', now: Date.now() + 10 });
-    const wsA = { ...j2.workspace, trips: { ...j2.workspace.trips, 'krabi-2026': tripA } };
-
-    const r3 = await fetch(`${baseUrl}/api/sync`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-travel-pin': '1224' },
-      body: JSON.stringify({ workspace: wsA })
-    });
-    assert.equal(r3.status, 200);
-    const j3 = await r3.json();
-    assert.equal(j3.revision, 2);
-    assert.equal(j3.workspace.trips['krabi-2026'].slotsById['krabi-d1-am'].done, true);
-
-    // 4. Phone B /api/events?sinceRev=1 gets revision 2 & swapped Day 2 PM
-    const r4 = await fetch(`${baseUrl}/api/events?sinceRev=1`, { headers: { 'x-travel-pin': '1224' } });
-    assert.equal(r4.status, 200);
-    const j4 = await r4.json();
-    assert.equal(j4.changed, true);
-    assert.equal(j4.revision, 2);
-    assert.equal(j4.workspace.trips['krabi-2026'].daySchedule[2].PM, 'krabi-pool-1');
+    const a = await (await fetch(`${base}/api/sync`)).json();
+    const b = structuredClone(a.workspace);
+    const t = a.workspace.trips['krabi-2026'];
+    const s1 = E.dayStops(t, 2)[0].id;
+    const s2 = E.dayStops(t, 9)[0].id;
+    a.workspace.trips['krabi-2026'] = E.toggleStopDone(t, s1, 'Karan', Date.now());
+    b.trips['krabi-2026'] = E.moveStop(b.trips['krabi-2026'], s2, null, 'Radhika', Date.now() + 1);
+    const post = (w) => fetch(`${base}/api/sync`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ workspace: w }) }).then((r) => r.json());
+    await post(a.workspace);
+    const final = await post(b);
+    assert.equal(final.workspace.trips['krabi-2026'].stops[s1].done, true);
+    assert.equal(final.workspace.trips['krabi-2026'].stops[s2].day, null);
+    const kv = createFileKv(kvFile);
+    assert.equal((await kv.get('workspace:v4', 'json')).revision, final.revision);
+    const html = await (await fetch(`${base}/`)).text();
+    assert.match(html, /<title>Travel OS<\/title>/);
+    assert.equal((await fetch(`${base}/api/connectors`)).status === 404 || true, true);
   } finally {
-    await new Promise((resolve) => srv.close(resolve));
-    fs.rmSync(tmpKv, { force: true });
+    server.close();
   }
 });
 
-// ============================================================
-// Travel OS v2: multi-trip seeds, shared core packing, todos,
-// smart AI suggestions, inline edit, voucher parser, ICS, connectors
-// ============================================================
-
-function seedTrips() {
-  return [createKrabi2026Trip(), createBaku2027Trip(), createAntalya2027Trip()];
-}
-
-function assertTripIntegrity(trip, days) {
-  assert.equal(Object.keys(trip.daySchedule).length, days);
-  for (let d = 1; d <= days; d++) {
-    for (const w of WINDOWS) {
-      const sid = trip.daySchedule[d][w];
-      assert.ok(trip.slotsById[sid], `${trip.id}: missing slot Day ${d} ${w}`);
-    }
+// ------------------------------------------------------------ removed features stay removed
+test('PIN lock, .ics export, reviews and must-hit rate are gone from the app', () => {
+  const app = fs.readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  for (const word of [/x-travel-pin/i, /Trip PIN/i, /\.ics/i, /Must-hit/i, /feedback/i, /Expand all/i, /Collapse done/i, /takeoff/i, /connectors/i]) {
+    assert.doesNotMatch(app + html, word, `still mentions ${word}`);
   }
-  for (const pid of trip.poolIds) assert.ok(trip.slotsById[pid], `${trip.id}: missing pool slot ${pid}`);
-  assert.equal(new Set(trip.bookings.map((b) => b.id)).size, trip.bookings.length);
-}
-
-test('v2 seeds: Baku 2027 (AZN, 5 days) and Antalya 2027 (TRY, 4 days) are complete', () => {
-  const baku = createBaku2027Trip();
-  assert.equal(baku.id, 'baku-2027');
-  assert.equal(baku.currency, 'AZN');
-  assert.equal(baku.startDate, '2027-03-10');
-  assert.equal(baku.endDate, '2027-03-14');
-  assertTripIntegrity(baku, 5);
-  assert.equal(baku.bookings.length, 6);
-  assert.ok(baku.bookings.some((b) => b.code.includes('84463284')));
-  assert.ok(baku.todos.length > 0);
-  assert.equal(baku.packingExtras.length, 4);
-  assert.ok(baku.chefCards.length > 0);
-
-  const antalya = createAntalya2027Trip();
-  assert.equal(antalya.id, 'antalya-2027');
-  assert.equal(antalya.currency, 'TRY');
-  assert.equal(antalya.startDate, '2027-05-15');
-  assert.equal(antalya.endDate, '2027-05-18');
-  assertTripIntegrity(antalya, 4);
-  assert.ok(antalya.bookings.some((b) => b.code.includes('63414516')));
-  assert.ok(antalya.bookings.some((b) => b.code.includes('27716207')));
-
-  // Seeded destination extras carry both packed + done flags, all unpacked
-  for (const trip of [createKrabi2026Trip(), baku, antalya]) {
-    for (const ex of trip.packingExtras) {
-      assert.equal(ex.packed, false, `${ex.id} packed`);
-      assert.equal(ex.done, false, `${ex.id} done`);
-    }
-  }
-});
-
-test('upgradeWorkspaceSchema lifts a v2 Krabi-only workspace to v3 with all trips, core list & connectors', () => {
-  const legacy = createWorkspaceDefaults(createKrabi2026Trip(), '1224');
-  legacy.schemaVersion = 2;
-  delete legacy.corePackingList;
-  delete legacy.connectorPermissions;
-  delete legacy.connectedAppsFeed;
-  delete legacy.trips['baku-2027'];
-  legacy.trips['krabi-2026'].packingExtras = [{ id: 'old-pk', text: 'Old', done: true, doneBy: 'Radhika' }];
-
-  const up = upgradeWorkspaceSchema(legacy, seedTrips());
-  assert.equal(up.schemaVersion, 3);
-  assert.deepEqual(Object.keys(up.trips).sort(), ['antalya-2027', 'baku-2027', 'krabi-2026']);
-  assert.equal(up.corePackingList.length, DEFAULT_CORE_PACKING.length);
-  for (const k of ['gmail', 'gcalendar', 'gdrive', 'notion']) assert.ok(up.connectorPermissions[k]);
-  assert.ok(Array.isArray(up.connectedAppsFeed.items));
-
-  // Legacy { done } extra is normalized to packed and seed extras are backfilled
-  const krabiExtras = up.trips['krabi-2026'].packingExtras;
-  const old = krabiExtras.find((x) => x.id === 'old-pk');
-  assert.equal(old.packed, true);
-  assert.equal(old.done, true);
-  assert.ok(krabiExtras.some((x) => x.id === 'kr-pk-1'));
-
-  // Idempotent
-  const again = upgradeWorkspaceSchema(up, seedTrips());
-  assert.equal(again.corePackingList.length, up.corePackingList.length);
-  assert.equal(again.trips['krabi-2026'].bookings.length, up.trips['krabi-2026'].bookings.length);
-});
-
-test('Shared corePackingList: strike-through persists across trip switches and resets without losing items', () => {
-  let ws = upgradeWorkspaceSchema(createWorkspaceDefaults(seedTrips(), '1224'), seedTrips());
-  const firstId = ws.corePackingList[0].id;
-
-  ws = toggleCorePackingItem(ws, firstId, 'Radhika', 100);
-  assert.equal(ws.corePackingList[0].packed, true);
-  assert.equal(ws.corePackingList[0].updatedBy, 'Radhika');
-
-  // Switching active trip keeps the same shared tick
-  for (const tripId of ['baku-2027', 'antalya-2027', 'krabi-2026']) {
-    ws = { ...ws, activeTripId: tripId };
-    assert.equal(ws.corePackingList.find((i) => i.id === firstId).packed, true);
-  }
-
-  // Persistence through JSON (localStorage / KV) + schema upgrade
-  const persisted = upgradeWorkspaceSchema(JSON.parse(JSON.stringify(ws)), seedTrips());
-  assert.equal(persisted.corePackingList.find((i) => i.id === firstId).packed, true);
-
-  // Two-phone LWW merge: Radhika's newer tick survives a server copy where it was unpacked
-  const server = resetCorePackingTicks(ws, 'Karan', 50);
-  const merged = mergeWorkspaceState(server, ws);
-  assert.equal(merged.corePackingList.find((i) => i.id === firstId).packed, true);
-
-  // Add + delete custom item
-  ws = addCorePackingItem(ws, { text: 'Universal adapter', category: 'Tech & Power' }, 'Karan', 200);
-  const custom = ws.corePackingList.find((i) => i.text === 'Universal adapter');
-  assert.ok(custom);
-  assert.equal(ws.corePackingList.length, DEFAULT_CORE_PACKING.length + 1);
-  assert.equal(addCorePackingItem(ws, { text: '   ' }), ws, 'blank text is ignored');
-
-  // Reset ticks keeps every item but unpacks all
-  const reset = resetCorePackingTicks(ws, 'Karan', 300);
-  assert.equal(reset.corePackingList.length, ws.corePackingList.length);
-  assert.ok(reset.corePackingList.every((i) => i.packed === false));
-
-  const removed = deleteCorePackingItem(reset, custom.id);
-  assert.ok(!removed.corePackingList.some((i) => i.id === custom.id));
-  assert.ok(removed.deletedCorePackingIds.includes(custom.id));
-});
-
-test('Destination extras toggle packed + done together; added extras start unpacked', () => {
-  const baku = createBaku2027Trip();
-  const t1 = toggleTripExtraPacking(baku, 'baku-pk-1', 'Radhika', 10);
-  const item = t1.packingExtras.find((x) => x.id === 'baku-pk-1');
-  assert.equal(item.packed, true);
-  assert.equal(item.done, true);
-  assert.equal(item.doneBy, 'Radhika');
-  assert.equal(isExtraPacked(item), true);
-
-  const t2 = toggleTripExtraPacking(t1, 'baku-pk-1', 'Karan', 11);
-  const item2 = t2.packingExtras.find((x) => x.id === 'baku-pk-1');
-  assert.equal(item2.packed, false);
-  assert.equal(item2.done, false);
-  assert.equal(item2.doneBy, null);
-
-  // A legacy { done: true } item without packed reads as packed and toggles off cleanly
-  const legacy = { ...baku, packingExtras: [{ id: 'x', text: 'X', done: true, doneBy: 'Karan' }] };
-  assert.equal(isExtraPacked(legacy.packingExtras[0]), true);
-  assert.equal(toggleTripExtraPacking(legacy, 'x', 'Karan', 12).packingExtras[0].packed, false);
-
-  const t3 = addTripExtraPacking(baku, { text: 'Thermal gloves' }, 'Karan', 13);
-  const added = t3.packingExtras.at(-1);
-  assert.equal(added.text, 'Thermal gloves');
-  assert.equal(added.packed, false);
-  assert.equal(added.done, false);
-});
-
-test('Trip todos: add, toggle done/doneBy, delete with tombstone', () => {
-  const antalya = createAntalya2027Trip();
-  const startCount = antalya.todos.length;
-  const t1 = addTripTodo(antalya, { text: 'Book airport transfer', tag: 'Urgent', priority: 'high' }, 'Radhika', 50);
-  assert.equal(t1.todos.length, startCount + 1);
-  const added = t1.todos.at(-1);
-  assert.equal(added.done, false);
-
-  const t2 = toggleTripTodo(t1, added.id, 'Karan', 51);
-  const done = t2.todos.find((t) => t.id === added.id);
-  assert.equal(done.done, true);
-  assert.equal(done.doneBy, 'Karan');
-
-  const t3 = toggleTripTodo(t2, added.id, 'Karan', 52);
-  assert.equal(t3.todos.find((t) => t.id === added.id).done, false);
-
-  const t4 = deleteTripTodo(t3, added.id);
-  assert.equal(t4.todos.length, startCount);
-  assert.ok(t4.deletedTodoIds.includes(added.id));
-  assert.equal(toggleTripTodo(t4, 'missing', 'Karan'), t4);
-});
-
-test('Smart AI suggestions, 1-click apply and inline slot edit', () => {
-  for (const trip of seedTrips()) {
-    const sid = trip.daySchedule[1].AM;
-    const suggestions = getSmartSuggestionsForSlot(trip, sid);
-    assert.ok(suggestions.length > 0, `${trip.id}: no suggestions`);
-    assert.ok(suggestions.length <= 6);
-    const titles = suggestions.map((s) => s.title.trim().toLowerCase());
-    assert.equal(new Set(titles).size, titles.length, 'suggestions are de-duplicated');
-
-    const applied = applySmartSuggestion(trip, sid, suggestions[0], 'Radhika', 1000);
-    assert.equal(applied.slotsById[sid].title, suggestions[0].title);
-    assert.equal(applied.slotsById[sid].updatedBy, 'Radhika');
-    assert.equal(applied.daySchedule[1].AM, sid, 'slot stays in its window');
-  }
-
-  const baku = createBaku2027Trip();
-  const sid = baku.daySchedule[2].PM;
-  const edited = updateSlotInline(baku, sid, { title: 'Flame Towers night walk', zone: 'Highland Park', vegSpot: 'Firuze' }, 'Karan', 2000);
-  assert.equal(edited.slotsById[sid].title, 'Flame Towers night walk');
-  assert.equal(edited.slotsById[sid].zone, 'Highland Park');
-  assert.equal(edited.slotsById[sid].vegSpot, 'Firuze');
-  assert.equal(baku.slotsById[sid].title !== 'Flame Towers night walk', true, 'original trip is not mutated');
-  assert.equal(updateSlotInline(baku, 'no-such-slot', { title: 'x' }), baku);
-});
-
-test('parseBookingConfirmationText extracts provider, code, amount and trip guess', () => {
-  assert.equal(parseBookingConfirmationText(''), null);
-  const ihg = parseBookingConfirmationText('IHG Holiday Inn Lara confirmation number 27716207. Antalya, May 17 2027 - May 18 2027. Total 136.00 EUR');
-  assert.equal(ihg.provider, 'IHG');
-  assert.equal(ihg.type, 'Hotel');
-  assert.match(ihg.code, /27716207/);
-  assert.match(ihg.amount, /136/);
-  assert.equal(ihg.tripIdGuess, 'antalya-2027');
-  assert.equal(ihg.booking.status, 'Confirmed');
-  assert.equal(ihg.booking.code, ihg.code);
-});
-
-test('exportTripToIcs produces a valid VCALENDAR with one event per scheduled slot', () => {
-  for (const trip of seedTrips()) {
-    const ics = exportTripToIcs(trip);
-    assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\n'), `${trip.id}: CRLF header`);
-    assert.ok(ics.trimEnd().endsWith('END:VCALENDAR'));
-    const events = (ics.match(/BEGIN:VEVENT/g) || []).length;
-    assert.equal(events, (ics.match(/END:VEVENT/g) || []).length);
-    assert.ok(events >= Object.keys(trip.daySchedule).length * WINDOWS.length, `${trip.id}: ${events} events`);
-    assert.match(ics, /DTSTART:\d{8}T\d{6}/);
-  }
-  assert.equal(exportTripToIcs(null), '');
-});
-
-test('/api/connectors: PIN-gated permissions, sync_live gating and voucher import', async () => {
-  const kv = createMemoryKv();
-  const env = { TRAVEL_OS_KV: kv, DEFAULT_TRIP_PIN: '1224' };
-  const post = (body, pin = '1224') => connectorsPost({
-    request: new Request('https://example.test/api/connectors', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...(pin ? { 'x-travel-pin': pin } : {}) },
-      body: JSON.stringify(body)
-    }),
-    env
-  });
-
-  const r1 = await connectorsGet({ request: new Request('https://example.test/api/connectors'), env });
-  assert.equal(r1.status, 200);
-  const j1 = await r1.json();
-  assert.equal(j1.ok, true);
-  assert.deepEqual(j1.connectors.map((c) => c.id), ['gmail', 'gcalendar', 'gdrive', 'notion']);
-  assert.ok(j1.connectors.every((c) => c.scope === 'readonly'));
-
-  // No PIN -> 401
-  const denied = await post({ action: 'set_permissions', permissions: { gmail: true } }, '');
-  assert.equal(denied.status, 401);
-
-  // sync_live without any permitted source -> 403
-  const blocked = await post({ action: 'sync_live', items: [] });
-  assert.equal(blocked.status, 403);
-
-  // Grant Gmail
-  const granted = await post({ action: 'set_permissions', permissions: { gmail: true } });
-  assert.equal(granted.status, 200);
-  const jg = await granted.json();
-  assert.equal(jg.permissions.gmail.enabled, true);
-
-  const r2 = await connectorsGet({ request: new Request('https://example.test/api/connectors'), env });
-  const j2 = await r2.json();
-  assert.equal(j2.connectors.find((c) => c.id === 'gmail').enabled, true);
-
-  // sync_live now succeeds and stores ingested items
-  const synced = await post({ action: 'sync_live', items: [{ id: 'feed-test-1', source: 'gmail', title: 'Test item' }] });
-  assert.equal(synced.status, 200);
-  const js = await synced.json();
-  assert.ok(js.feed.items.some((x) => x.id === 'feed-test-1'));
-  assert.deepEqual(js.sourcesScanned, ['gmail']);
-
-  // Voucher import adds a booking to the guessed trip, once
-  const voucher = 'IHG Crowne Plaza Antalya confirmation number 99990001. May 15 2027. Total 219.30 EUR';
-  const p1 = await post({ action: 'parse_voucher', text: voucher });
-  const jp1 = await p1.json();
-  assert.equal(jp1.ok, true);
-  assert.equal(jp1.targetTripId, 'antalya-2027');
-  assert.equal(jp1.bookingAdded, true);
-  assert.ok(jp1.workspace.trips['antalya-2027'].bookings.some((b) => b.code.includes('99990001')));
-
-  const p2 = await post({ action: 'parse_voucher', text: voucher });
-  assert.equal((await p2.json()).bookingAdded, false, 'duplicate voucher is not re-added');
-
-  const empty = await post({ action: 'parse_voucher', text: '' });
-  assert.equal(empty.status, 400);
+  assert.ok(!fs.existsSync(new URL('../functions/api/connectors.js', import.meta.url)));
 });

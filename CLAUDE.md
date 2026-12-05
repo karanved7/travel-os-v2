@@ -1,23 +1,27 @@
 # CLAUDE.md — Travel OS
 
 ## Tech Stack
-- **Frontend**: Vanilla ES Modules (`public/app.mjs`, `public/lib/engine.mjs`), HTML5/CSS3 (`public/index.html`, `public/styles.css`), Offline-First Service Worker (`public/sw.js`), PWA Manifest (`public/manifest.webmanifest`).
-- **Backend**: Cloudflare Pages Functions (`functions/api/sync.js`, `functions/api/events.js`, `functions/api/connectors.js`) backed by Cloudflare Workers KV (`TRAVEL_OS_KV`).
-- **Local Dev Server**: Node.js (`scripts/dev-server.mjs`) running the exact Pages Functions with file-backed KV (`.wrangler/local-kv.json`).
-- **Tests**: Node.js built-in test runner (`node --test tests/engine.test.mjs`).
+- **Frontend**: Vanilla ES modules (`public/app.mjs`, `public/lib/engine.mjs`), HTML/CSS (`public/index.html`, `public/styles.css`), offline-first service worker (`public/sw.js`), PWA manifest.
+- **Backend**: Cloudflare Pages Functions (`functions/api/sync.js`, `functions/api/events.js`) backed by Workers KV (`TRAVEL_OS_KV`, key `workspace:v4`). No PIN or auth: anyone with the URL can view and edit (owner's explicit choice).
+- **Local dev server**: `scripts/dev-server.mjs` runs the same Pages Functions with file-backed KV (`.wrangler/local-kv.json`).
+- **Tests**: Node built-in runner (`npm test` runs `tests/*.test.mjs`).
+
+## Data model (schema v4)
+- Workspace: `{ schemaVersion: 4, revision, trips, deletedTripIds, corePackingList, deletedCorePackingIds, preferences }`.
+- Trip: `stops` map where each stop carries its own place `{ day: n | null (Ideas pool), order }`, plus `days[n].base`, `bookings`, `todos`, `packingExtras`, `vegZones`, `chefCards`, `emergency`, `currencyRates`.
+- Merge = per-item last-write-wins on `updatedAt` with tombstone lists (`deletedStopIds`, etc.), so two phones never duplicate or lose a stop.
+- Seed stop ids must be deterministic (`idFor` in `createTripFromPlan`) and seed timestamps must be in the past, or phone and server seeds diverge.
 
 ## Directory Map
-- `public/` — Static PWA assets, views, styles, service worker, and trip seed modules (`public/data/krabi-2026.mjs`, `baku-2027.mjs`, `antalya-2027.mjs`).
-- `public/lib/engine.mjs` — Pure state engine: workspace schema v3, LWW multi-phone sync, PIN masking/redaction, shared core packing, todos, smart AI suggestions, voucher parser, ICS export.
-- `functions/api/` — Cloudflare Pages Functions (`sync.js`, `events.js`, `connectors.js`).
-- `scripts/dev-server.mjs` — Local dev server on port `8788`.
-- `scripts/deploy-cloudflare.mjs` — Automated KV provisioning + Pages deployment script.
-- `tests/engine.test.mjs` — Unit & API tests.
+- `public/data/krabi-2026.mjs`, `baku-2027.mjs`, `antalya-2027.mjs` — trip seeds, written as plan text and built with the importer.
+- `public/data/drafts/` — future trip ideas (owned by the drafts work; `draftTrips` export).
+- `public/lib/engine.mjs` — pure engine: plan-text importer (`parsePlanText`, `applyPlanToTrip`, `createTripFromPlan`, `tripToPlanText`), stop moves (`swapStops`, `moveStop`), merge, digest, packing/todos, booking email parser, day brief, Google Maps route.
+- `public/app.mjs` — UI: Plan (today first, finished days grey at bottom, drag and drop), Stays, To-do/Packing, Kit, More.
+- `functions/api/` — `sync.js` (GET seeds/returns, POST merges), `events.js` (poll by revision).
+- `scripts/deploy-cloudflare.mjs` — KV provisioning + Pages deploy.
 
 ## Commands
-- **Local Dev**: `npm run dev` (serves `http://localhost:8788`)
-- **Test**: `npm test`
-- **Build**: No build step required (zero-bundler native ES modules in `public/`).
-- **Deploy to Cloudflare Pages**:
-  - Automated (creates/binds `TRAVEL_OS_KV` + deploys): `npm run deploy`
-  - Direct Wrangler: `npx wrangler pages deploy public --project-name travel-os --branch main`
+- Local dev: `npm run dev` (http://localhost:8788; add `?today=2026-12-12` to preview a trip day)
+- Test: `npm test`
+- Build: none (native ES modules)
+- Deploy: `npm run deploy` (needs `CLOUDFLARE_API_TOKEN`), or `npx wrangler pages deploy public --project-name travel-os --branch main`

@@ -1,23 +1,13 @@
-# HANDOFF.md — Travel OS v2
+# HANDOFF.md — Travel OS
 
-## [x] Completed Modules
-- `public/data/krabi-2026.mjs` — Updated with `currencyRates`, Dec 3 MakeMyTrip vouchers (`bk-phiphi-indigo`, `bk-viking-phiphi`), `todos`, and `packingExtras`.
-- `public/data/baku-2027.mjs` — Seeded 5-day Baku & Gobustan (Mar 10–14, 2027) trip with IHG confirmations, duplicate alerts, `todos`, `packingExtras`, `vegZones`, and `chefCards`.
-- `public/data/antalya-2027.mjs` — Seeded 4-day Antalya (May 15–18, 2027) trip with Crowne Plaza & Holiday Inn Lara confirmations, `todos`, `packingExtras`, `vegZones`, and `chefCards`.
-- `public/lib/engine.mjs` — Schema v3 (`upgradeWorkspaceSchema`), 28-item shared `DEFAULT_CORE_PACKING`, `connectorPermissions`, `connectedAppsFeed`, LWW merge/tombstone logic, expanded PIN redaction, `todos`, `updateSlotInline`, `getSmartSuggestionsForSlot`, `applySmartSuggestion`, `parseBookingConfirmationText`, and `exportTripToIcs`.
-- `functions/api/sync.js`, `functions/api/events.js`, `functions/api/connectors.js`, `scripts/dev-server.mjs` — Multi-trip seeding/auto-upgrade and permission-gated `/api/connectors` endpoint.
-- `public/index.html`, `public/styles.css`, `public/sw.js` — 6-tab navigation (`Board`, `Days`, `Pack`, `Stays`, `Kit`, `AI & Apps`), `#quick-trip-strip`, `#view-pack`, and `travel-os-shell-v4` SW cache.
+## Done (v4 rebuild, Dec 2026)
+- New engine (schema v4): flexible stops per day, per-stop LWW merge, plan-text importer in Radhika's format, deterministic seeds.
+- Krabi re-planned (Tiger Cave out, Dragon Crest Sat 12 / scuba Sun 13, 12:00 speedboat on Fri 18, bookings and to-dos updated).
+- New UI: Plan view with today first, finished days collapsed grey at the bottom, drag and drop (drop on a stop = swap, on a day = add, on Ideas = set aside), midday heat-break divider, evening "Tomorrow" brief, Route-this-day in Google Maps.
+- Removed: PIN lock and masking, .ics export, reviews/feedback, must-hit rate, countdown banner, expand/collapse buttons, fake connectors/Gmail sync.
+- Sync: 2 s polling, offline edits persisted with a dirty counter, self-healing re-push when the server copy lacks local edits. Service worker serves cache after 2.5 s on weak signal.
+- Kit: chef card, synced FX rates, emergency numbers, driver address cards, veg zones. More: trips, trip ideas (drafts), update-from-text, AI planning prompt from saved preferences, backup.
 
-## [x] Previously Partial Files (completed 2026-12-05)
-- `public/app.mjs`:
-  - **Done**: Added `ensureWorkspaceUpgraded`, `getTripRateConfig`, `commitWorkspaceV2`, `renderQuickTripStrip`, `renderPackView`, `openSmartSuggestModal`, `toggleConnectorPermission`, `syncLiveConnectorsNow`, `handleParseVoucherSubmit`, `bindV2Events`, dynamic `updateCurrencyInputs`, and upgraded `renderOsView` + `renderActiveTab` + `renderAll`.
-  - **Completed 2026-12-05**:
-    1. Update top imports (`1–25`) to import `createBaku2027Trip`, `createAntalya2027Trip`, and v2 `engine.mjs` helpers, plus `loadWorkspace` / `DEFAULT_PREFS`.
-    2. Update `renderTopBar` (`nav-pk-badge`/`bt-pk-badge`), Pool cards, `renderMatrixDayRow`, and `renderDayCard` to include `✨` quick AI-replace/edit buttons.
-    3. Update `renderBookingsView` (`.ics` export shortcut) and `renderVegAndKitView` (dynamic `getTripRateConfig(trip)` FX converter).
-
-## [ ] Ordered Backlog Before & Including Live Cloudflare Deployment
-1. [x] Finish the 3 remaining edits in `public/app.mjs` and run `node --check` on all `.js`/`.mjs` files. Also fixed `updateCurrencyFrom` → `updateCurrencyInputs` and normalized seeded `packingExtras` (`packed` + `done`).
-2. [x] Update `tests/engine.test.mjs` (Krabi booking count `11` -> `13` + v2 unit/API tests) and run `npm test` (16/16 pass).
-3. [x] Restart `npm run dev` and verify mobile UI (`390x844`) across all 6 tabs (no console errors; ✨ buttons, Pack/Stays badges, .ics button, AZN converter, extras strike-through and AI modal all checked).
-4. [ ] Set `CLOUDFLARE_API_TOKEN` (and optional `CLOUDFLARE_ACCOUNT_ID`) and run `npm run deploy` (or `npx wrangler pages deploy public --project-name travel-os --branch main`).
+## Next
+1. Deploy: `git pull && npm install && npm run deploy` with `CLOUDFLARE_API_TOKEN` set.
+2. After Krabi: spend tracker (THB/AZN/TRY to AED/INR), weather-aware swaps (Open-Meteo).

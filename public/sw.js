@@ -1,4 +1,6 @@
-const CACHE_NAME = 'travel-os-shell-v4';
+// Offline-first shell. Network answers within 2.5 s win (so fixes deploy instantly);
+// otherwise the cached copy is served at once and refreshed in the background.
+const CACHE_NAME = 'travel-os-shell-v5';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -12,11 +14,10 @@ const APP_SHELL = [
   '/icons/icon-192.svg',
   '/icons/icon-512.svg'
 ];
+const NETWORK_TIMEOUT_MS = 2500;
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
-  );
+  event.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(APP_SHELL)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -31,20 +32,26 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-
-  // Let API requests go straight to the network stack untouched
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
 
-  // Network-First with Cache Fallback so online updates apply immediately and offline island mode boots seamlessly
-  event.respondWith(
-    fetch(request)
-      .then((res) => {
-        if (res && res.status === 200) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(request))
-  );
+  const cacheKey = request.mode === 'navigate' ? '/index.html' : request;
+  const network = fetch(request).then((res) => {
+    if (res && res.status === 200) {
+      const copy = res.clone();
+      caches.open(CACHE_NAME).then((c) => c.put(cacheKey, copy));
+    }
+    return res;
+  });
+
+  event.respondWith((async () => {
+    const cached = await caches.match(cacheKey, { ignoreSearch: true });
+    if (!cached) return network.catch(() => caches.match('/index.html'));
+    const timeout = new Promise((resolve) => setTimeout(() => resolve(cached), NETWORK_TIMEOUT_MS));
+    try {
+      return await Promise.race([network.catch(() => cached), timeout]);
+    } catch {
+      return cached;
+    }
+  })());
+  event.waitUntil(network.catch(() => {}));
 });

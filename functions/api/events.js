@@ -1,32 +1,15 @@
-import { maskWorkspaceForPin } from '../../public/lib/engine.mjs';
-import { loadOrSeedWorkspace } from './sync.js';
+import { loadOrSeedWorkspace, json } from './sync.js';
 
+// Cheap poll: returns the workspace only when the stored revision differs from the phone's.
+// "Differs" (not "greater") so a stale edge read still resyncs instead of hiding a change.
 export async function onRequestGet({ request, env }) {
   try {
-    const url = new URL(request.url);
-    const sinceRev = Number(url.searchParams.get('sinceRev') || 0);
-    const providedPin = request.headers.get('x-travel-pin') || url.searchParams.get('pin') || '';
-
+    const sinceRev = Number(new URL(request.url).searchParams.get('sinceRev') || 0);
     const ws = await loadOrSeedWorkspace(env);
-
     const rev = ws.revision || 1;
-    if (sinceRev && rev <= sinceRev) {
-      return new Response(JSON.stringify({ ok: true, changed: false, revision: rev }), {
-        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
-      });
-    }
-
-    const { locked, workspace } = maskWorkspaceForPin(ws, providedPin);
-    return new Response(
-      JSON.stringify({ ok: true, changed: true, locked, revision: rev, workspace }),
-      {
-        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
-      }
-    );
+    if (sinceRev && rev === sinceRev) return json({ ok: true, changed: false, revision: rev });
+    return json({ ok: true, changed: true, revision: rev, workspace: ws });
   } catch (err) {
-    return new Response(JSON.stringify({ ok: false, error: err?.message || 'Events poll error' }), {
-      status: 500,
-      headers: { 'content-type': 'application/json; charset=utf-8' }
-    });
+    return json({ ok: false, error: err?.message || 'Events poll error' }, 500);
   }
 }
