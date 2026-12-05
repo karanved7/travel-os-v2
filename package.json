@@ -1,0 +1,16 @@
+{
+  "name": "travel-os",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Self-Evolving Offline-First Mobile Travel OS (Cloudflare Pages + Workers KV + Phone AI Bridge)",
+  "scripts": {
+    "dev": "node scripts/dev-server.mjs",
+    "dev:wrangler": "wrangler pages dev public --kv TRAVEL_OS_KV --port 8788",
+    "deploy": "node scripts/deploy-cloudflare.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
+  }
+}

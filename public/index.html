@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d6e6e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="description" content="Self-Evolving Mobile Travel OS — Offline-first live itinerary, two-phone Workers KV sync, swap pool, Thai Jay chef card & native Phone AI prompt bridge." />
+  <title>Travel OS — Krabi Dec 11–24, 2026 & Multi-Trip Planner</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icons/icon-192.svg" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Compact Bar -->
+    <header class="topbar" aria-label="Travel OS Global Bar">
+      <div class="topbar-row">
+        <div class="trip-brand">
+          <button id="btn-trip-switcher" class="trip-pill" type="button" aria-haspopup="listbox" title="Switch or create trip">
+            <span id="trip-flag" class="trip-flag">🇹🇭</span>
+            <span id="trip-title" class="trip-title">Krabi &amp; Koh Phi Phi 2026</span>
+            <span class="chev">▾</span>
+          </button>
+          <button id="btn-new-trip-top" class="icon-btn" type="button" title="Add or import a new trip">+</button>
+        </div>
+
+        <div class="topbar-actions">
+          <button id="btn-actor-toggle" class="actor-pill" type="button" title="Tap to switch who is editing on this phone">
+            <span class="actor-avatar" id="actor-avatar">K</span>
+            <span id="actor-name">Karan</span>
+          </button>
+          <button id="btn-sync-pill" class="sync-pill" type="button" title="Sync status — tap to sync now or enter Trip PIN">
+            <span id="sync-dot" class="sync-dot is-live"></span>
+            <span id="sync-label">Live</span>
+          </button>
+          <button id="btn-theme-toggle" class="icon-btn" type="button" aria-label="Toggle dark mode" title="Toggle light/dark theme">🌙</button>
+        </div>
+      </div>
+
+      <!-- Desktop Primary Nav Rail -->
+      <nav class="desktop-nav" aria-label="Primary sections">
+        <button class="nav-tab is-active" data-tab="board" type="button">📱 Board</button>
+        <button class="nav-tab" data-tab="days" type="button">🗓️ Days</button>
+        <button class="nav-tab" data-tab="pack" type="button">✅ Pack <span id="nav-pk-badge" class="badge-warn hidden"></span></button>
+        <button class="nav-tab" data-tab="bookings" type="button">✈️ Stays <span id="nav-bk-badge" class="badge-warn hidden">2</span></button>
+        <button class="nav-tab" data-tab="veg" type="button">🥗 Veg &amp; Kit</button>
+        <button class="nav-tab" data-tab="os" type="button">🤖 AI &amp; Apps</button>
+      </nav>
+    </header>
+
+    <!-- 1-Tap Quick Trip Strip (Krabi · Baku · Antalya) -->
+    <nav id="quick-trip-strip" class="quick-trip-strip" aria-label="Quick trip switcher"></nav>
+
+    <!-- Sticky Swap Mode Banner -->
+    <div id="swap-banner" class="swap-banner hidden" role="status" aria-live="polite">
+      <div class="swap-banner-info">
+        <strong>⇄ SWAP MODE</strong>
+        <span id="swap-source-label">Select another day slot or Pool item to trade</span>
+      </div>
+      <div class="swap-banner-controls">
+        <label class="toggle-inline">
+          <input id="chk-move-veg" type="checkbox" checked />
+          <span>Move paired veg dish</span>
+        </label>
+        <button id="btn-cancel-swap" class="btn btn-sm btn-ghost-light" type="button">Cancel ✕</button>
+      </div>
+    </div>
+
+    <!-- Live Destination Time & Now/Next Strip -->
+    <section id="now-strip" class="now-strip" aria-label="Live destination schedule">
+      <div class="now-strip-main">
+        <div class="now-time-col">
+          <span id="now-clock" class="mono now-clock">--:--</span>
+          <span id="now-tz-label" class="now-tz">ICT UTC+7</span>
+        </div>
+        <div class="now-content">
+          <div id="now-headline" class="now-headline">Loading live schedule…</div>
+          <div id="now-subline" class="now-subline"></div>
+        </div>
+      </div>
+      <div class="now-strip-actions">
+        <label class="sim-label">
+          <span class="sr-only">Simulate Live Day</span>
+          <select id="select-sim-day" class="sim-select" title="Preview how any trip day looks live">
+            <option value="live">Live Date</option>
+          </select>
+        </label>
+        <button id="btn-now-ai" class="btn btn-sm btn-soft" type="button" title="Get Phone AI smart prompt for right now">✨ Phone AI</button>
+      </div>
+    </section>
+
+    <!-- Main Scrollable Viewport -->
+    <main id="main-content" class="main-content">
+      <!-- TAB 1: PHONE MASTER BOARD -->
+      <section id="view-board" class="tab-view is-active" aria-labelledby="board-heading">
+        <div class="section-head">
+          <div>
+            <h1 id="board-heading" class="page-title">Master Board</h1>
+            <p id="board-subtitle" class="page-sub">2-Halves + Midday AC Heat Break • Tap ✓ to complete or ⇄ to swap</p>
+          </div>
+          <div class="segmented" role="group" aria-label="Board layout">
+            <button id="btn-mode-matrix" class="seg-btn is-active" type="button">⚡ 3-Col Matrix</button>
+            <button id="btn-mode-cards" class="seg-btn" type="button">📱 Comfort</button>
+          </div>
+        </div>
+
+        <!-- Compact KPI Strip -->
+        <div id="kpi-strip" class="kpi-strip"></div>
+
+        <!-- Board Filters -->
+        <div class="filter-bar">
+          <div id="phase-chips" class="chip-scroll" role="group" aria-label="Filter days"></div>
+          <div class="filter-toggles">
+            <button id="btn-toggle-routes" class="chip-toggle is-on" type="button">🧭 Routes: ON</button>
+            <button id="btn-toggle-hide-done" class="chip-toggle" type="button">Hide Done</button>
+            <button id="btn-open-add-modal" class="btn btn-sm btn-primary" type="button">+ Custom Slot</button>
+          </div>
+        </div>
+
+        <!-- 14-Day Board Container -->
+        <div id="board-container" class="board-container"></div>
+
+        <!-- Swap-In Pool -->
+        <section id="pool-section" class="pool-section" aria-label="Descending-Priority Swap-In Pool">
+          <div class="pool-head">
+            <div>
+              <h2 class="section-title">Swap-In Pool <span id="pool-count-pill" class="count-pill">11</span></h2>
+              <p class="section-sub">Backup activities in descending priority. Tap <strong>⇄ Swap</strong> to trade with any scheduled slot.</p>
+            </div>
+            <div id="pool-priority-chips" class="chip-scroll">
+              <button class="chip is-active" data-prio="ALL" type="button">All</button>
+              <button class="chip" data-prio="1·MUST" type="button">1·MUST</button>
+              <button class="chip" data-prio="2·HIGH" type="button">2·HIGH</button>
+              <button class="chip" data-prio="3·NICE" type="button">3·NICE</button>
+              <button class="chip" data-prio="4·OPT" type="button">4·OPT</button>
+            </div>
+          </div>
+          <div id="pool-container" class="pool-grid"></div>
+        </section>
+      </section>
+
+      <!-- TAB 2: INTERACTIVE 14-DAY ITINERARY -->
+      <section id="view-days" class="tab-view" aria-label="Detailed Day-by-Day Itinerary">
+        <div class="section-head">
+          <div>
+            <h1 class="page-title">Day-by-Day Itinerary</h1>
+            <p class="page-sub">Granular timings, cash/fee alerts, Google Maps links &amp; 1-tap vibe feedback</p>
+          </div>
+          <div class="day-controls">
+            <button id="btn-expand-all-days" class="btn btn-sm btn-ghost" type="button">Expand All</button>
+            <button id="btn-collapse-done-days" class="btn btn-sm btn-ghost" type="button">Collapse Done</button>
+          </div>
+        </div>
+
+        <div id="day-jump-strip" class="day-jump-strip" aria-label="Jump to day"></div>
+        <div id="days-container" class="days-stack"></div>
+      </section>
+
+      <!-- TAB 3: PACKING LIST & ACTION TASKS -->
+      <section id="view-pack" class="tab-view" aria-label="Shared Core Packing List and Action Tasks">
+        <div class="section-head">
+          <div>
+            <h1 class="page-title">Pack &amp; Action Tasks</h1>
+            <p class="page-sub">Shared universal packing core across all trips + destination action alerts</p>
+          </div>
+        </div>
+        <div id="pack-container" class="pack-stack"></div>
+      </section>
+
+      <!-- TAB 4: BOOKINGS, PNRs & ACTION ALERTS -->
+      <section id="view-bookings" class="tab-view" aria-label="Confirmed Bookings and Action Alerts">
+        <div class="section-head">
+          <div>
+            <h1 class="page-title">Flights, Hotels &amp; PINs</h1>
+            <p class="page-sub">Gmail-verified confirmations plus remaining stays to book</p>
+          </div>
+        </div>
+
+        <div id="pin-banner" class="pin-card"></div>
+        <div id="bookings-action-section"></div>
+        <div id="bookings-confirmed-section"></div>
+      </section>
+
+      <!-- TAB 5: VEG GUIDE, CHEF CARD & FIELD KIT -->
+      <section id="view-veg" class="tab-view" aria-label="Vegetarian Dining, Chef Card & Currency">
+        <div class="section-head">
+          <div>
+            <h1 class="page-title">Veg Dining &amp; Field Kit</h1>
+            <p class="page-sub">Offline dietary chef cards, live FX converter, cash checklist &amp; emergency contacts</p>
+          </div>
+        </div>
+        <div id="veg-kit-container" class="kit-stack"></div>
+      </section>
+
+      <!-- TAB 6: SELF-EVOLVING TRAVEL OS, PHONE AI & CONNECTED APPS -->
+      <section id="view-os" class="tab-view" aria-label="Travel OS, Phone AI Bridge and Connected Apps">
+        <div class="section-head">
+          <div>
+            <h1 class="page-title">AI &amp; Connected Apps</h1>
+            <p class="page-sub">Permission-gated Gmail &amp; Calendar sync, voucher extractor, Native Phone AI &amp; Travel DNA</p>
+          </div>
+        </div>
+        <div id="os-container" class="os-stack"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Sticky Mobile Navigation -->
+    <nav class="bottom-nav" aria-label="Mobile navigation">
+      <button class="bottom-tab is-active" data-tab="board" type="button">
+        <span class="bt-ico">📱</span>
+        <span class="bt-lbl">Board</span>
+      </button>
+      <button class="bottom-tab" data-tab="days" type="button">
+        <span class="bt-ico">🗓️</span>
+        <span class="bt-lbl">Days</span>
+      </button>
+      <button class="bottom-tab" data-tab="pack" type="button">
+        <span class="bt-ico">✅</span>
+        <span class="bt-lbl">Pack</span>
+        <span id="bt-pk-badge" class="bt-badge hidden"></span>
+      </button>
+      <button class="bottom-tab" data-tab="bookings" type="button">
+        <span class="bt-ico">✈️</span>
+        <span class="bt-lbl">Stays</span>
+        <span id="bt-bk-badge" class="bt-badge hidden">2</span>
+      </button>
+      <button class="bottom-tab" data-tab="veg" type="button">
+        <span class="bt-ico">🥗</span>
+        <span class="bt-lbl">Kit</span>
+      </button>
+      <button class="bottom-tab" data-tab="os" type="button">
+        <span class="bt-ico">🤖</span>
+        <span class="bt-lbl">AI&amp;Apps</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Reusable Modal / Bottom Sheet Backdrop -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div id="modal-sheet" class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="modal-title" class="modal-title">Details</h3>
+        <button id="btn-close-modal" class="icon-btn" type="button" aria-label="Close modal">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-area" class="toast-area" aria-live="polite"></div>
+
+  <script type="module" src="/app.mjs"></script>
+</body>
+</html>
