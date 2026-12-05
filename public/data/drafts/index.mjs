@@ -5,5 +5,8 @@
 import { portoAzores2027 } from './porto-azores-2027.mjs';
 import { croatia2027 } from './croatia-2027.mjs';
 import { philippines2028 } from './philippines-2028.mjs';
+import { bucketListTrips } from './bucket-list.mjs';
 
-export const draftTrips = [portoAzores2027, croatia2027, philippines2028];
+// Priority trips first, then bucket-list drafts (tier: 'bucket-list'), all sorted by start date.
+export const draftTrips = [portoAzores2027, croatia2027, philippines2028, ...bucketListTrips]
+  .sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
