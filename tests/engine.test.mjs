@@ -384,7 +384,7 @@ test('spend: quick text, conversion to AED/INR, totals, merge and delete', () =>
   assert.equal(E.parseSpendText('2.5k dive deposit', 'THB').amount, 2500);
   assert.equal(E.parseSpendText('coffee', 'THB'), null);
 
-  let t = createKrabi2026Trip(); // 1 AED = 9.35 THB; 100 THB = ₹248
+  let t = { ...createKrabi2026Trip(), expenses: [] }; // 1 AED = 9.35 THB; 100 THB = ₹248
   t = E.addExpense(t, { amount: 935, currency: 'THB', note: 'dinner', date: '2026-12-12' }, 'Karan', NOW + 1);
   t = E.addExpense(t, { amount: 50, currency: 'AED', note: 'sim', category: 'shopping', date: '2026-12-11' }, 'Radhika', NOW + 2);
   const s = E.spendSummary(t, '2026-12-12');
@@ -396,7 +396,7 @@ test('spend: quick text, conversion to AED/INR, totals, merge and delete', () =>
   assert.deepEqual(s.byDate.map((d) => d.date), ['2026-12-12', '2026-12-11']);
 
   // Both phones add a spend at once: both survive. A delete sticks.
-  const base = createKrabi2026Trip();
+  const base = { ...createKrabi2026Trip(), expenses: [] };
   const a = E.addExpense(base, { amount: 100, note: 'boat' }, 'Karan', NOW + 10);
   const b = E.addExpense(base, { amount: 200, note: 'lunch' }, 'Radhika', NOW + 11);
   const m = E.mergeTrip(a, b);
@@ -529,4 +529,34 @@ test('scores and eat & drink: fit score, Krabi places with dishes and bars, merg
   assert.equal(m.stops['kr-d2-1'].score.reviews, 4.6, 'other score fields kept');
   const id = a.places.find((p) => p.name === 'Night bar').id;
   assert.ok(!E.mergeTrip(E.deletePlace(m, id), a).places.some((p) => p.id === id));
+});
+
+test('round 3: Reeve out, gaps and nearby picks, add to the right slot, prepaid spend + estimate, todo links, pasted lists', () => {
+  const t = createKrabi2026Trip();
+  assert.ok(!E.dayStops(t, 4).some((s) => /Reeve/.test(s.title)), 'Reeve Beach Club cancelled');
+  assert.ok(E.poolStops(t).some((s) => /Reeve/.test(s.title)), 'kept in Ideas');
+  const mon = E.daySuggestions(t, 4);
+  const eve = mon.gaps.find((g) => g.band === 'evening');
+  assert.ok(eve?.pick, 'free Monday evening gets a pick');
+  const added = E.addPlaceToDay(t, eve.pick.id, 4, 'evening', 'Radhika', NOW);
+  const last = E.dayStops(added, 4).at(-1);
+  assert.match(last.title, /^(Dinner|Drinks) at /);
+  assert.ok(!E.daySuggestions(added, 4).gaps.some((g) => g.band === 'evening'), 'gap filled');
+  // A morning idea dropped into a day lands before the afternoon stops.
+  const klong = E.poolStops(t).find((s) => /Klong Root/.test(s.title));
+  const placed = E.placeInDay({ ...t, stops: { ...t.stops, [klong.id]: { ...klong, when: 'morning' } } }, klong.id, 10, '', 'Karan', NOW);
+  assert.equal(E.dayStops(placed, 10)[0].id, klong.id);
+  for (let d = 1; d <= 14; d++) for (const n of E.daySuggestions(t, d).nearby) assert.ok(n.title, `day ${d}`);
+
+  const sum = E.spendSummary(t, '2026-12-05');
+  assert.ok(sum.prepaidAed > 7000, 'flights and stays pre-filled');
+  assert.equal(sum.byDate.length, 0, 'prepaid items are not daily spend');
+  const est = E.spendEstimate(t, '2026-12-05');
+  assert.equal(est.days, 14);
+  assert.ok(est.totalAed > 2000 && est.totalAed < 20000);
+  assert.ok(E.spendEstimate(t, '2026-12-20').days < 14, 'only days left');
+
+  assert.ok(t.todos.filter((x) => x.link).length >= 8, 'to-dos say where to book');
+  assert.match(t.todos.find((x) => x.id === 'kr-td-tdac').link, /^https:\/\/tdac\.immigration\.go\.th/);
+  assert.deepEqual(E.splitPastedList('Packing\n☐ Sunscreen\n☑ Hat\n- [ ] Charger\n• Dry bag\n1. Passport'), ['Sunscreen', 'Hat', 'Charger', 'Dry bag', 'Passport']);
 });

@@ -494,6 +494,125 @@ export function placesByKind(trip) {
   return { food: all.filter((x) => x.kind !== 'bar').sort(byFit), bar: all.filter((x) => x.kind === 'bar').sort(byFit) };
 }
 
+// ---------------------------------------------------------------- day gaps & nearby suggestions
+// Bands of a day. A band with no stop is a free slot the app highlights with a nearby pick.
+export const BANDS = [
+  { id: 'morning', label: 'Free morning', from: 0, to: 11.5, when: 'morning' },
+  { id: 'afternoon', label: 'Free afternoon', from: 11.5, to: 17, when: 'afternoon' },
+  { id: 'evening', label: 'Free evening', from: 17, to: 24, when: 'evening' }
+];
+const bandOf = (h) => BANDS.find((b) => h >= b.from && h < b.to)?.id || null;
+
+/** Zones (area keys) a day touches, from its stops' `zone`. */
+export function dayZones(trip, dayNum) {
+  return Array.from(new Set(dayStops(trip, dayNum).map((s) => s.zone).filter(Boolean)));
+}
+
+/**
+ * For one day: free bands (no stop in that part of the day) each with the best nearby pick,
+ * plus a few more nearby ideas/places. Picks come from Ideas (pool stops) and Eat & drink,
+ * in the same zone as the day's stops, best score first.
+ */
+export function daySuggestions(trip, dayNum) {
+  const stops = dayStops(trip, dayNum);
+  const zones = new Set(stops.map((s) => s.zone).filter(Boolean));
+  if (!zones.size) return { gaps: [], nearby: [] };
+  const used = stops.map((s) => `${s.title} ${s.place || ''} ${s.veg || ''}`.toLowerCase()).join(' | ');
+  const bandsTaken = new Set(stops.map((s) => bandOf(stopHour(s) ?? -1)).filter(Boolean));
+  const last = tripDayCount(trip);
+  const ideas = poolStops(trip).filter((s) => s.zone && zones.has(s.zone)).map((s) => ({ type: 'stop', id: s.id, title: s.title, score: s.score, when: s.when, fit: fitScore(s.score) ?? 0 }));
+  const places = (trip.places || []).filter((p) => p.zone && zones.has(p.zone) && !used.includes(String(p.name).toLowerCase().split(' (')[0].split(' & ')[0]))
+    .map((p) => ({ type: 'place', id: p.id, title: p.name, kind: p.kind, score: p.score, when: p.when || '', fit: fitScore(p.score) ?? 0 }));
+  const pool = [...ideas, ...places].sort((a, b) => b.fit - a.fit);
+  const fits = (c, band) => {
+    if (c.type === 'place') {
+      if (c.when) return bandOf(stopHour(c) ?? -1) === band;
+      return band === 'evening' || (band === 'afternoon' && c.kind !== 'bar');
+    }
+    const h = stopHour(c);
+    return h == null || bandOf(h) === band;
+  };
+  const taken = new Set();
+  const gaps = [];
+  for (const b of BANDS) {
+    if (bandsTaken.has(b.id)) continue;
+    if (dayNum === 1 && b.id === 'morning') continue; // arrival
+    if (dayNum === last && b.id !== 'morning') continue; // departure
+    const pick = pool.find((c) => !taken.has(c.id) && fits(c, b.id));
+    if (pick) taken.add(pick.id);
+    gaps.push({ band: b.id, label: b.label, when: b.when, pick: pick || null });
+  }
+  const rest = pool.filter((c) => !taken.has(c.id));
+  const nearby = [...rest.filter((c) => c.type === 'stop'), ...rest.filter((c) => c.type === 'place')].slice(0, 2);
+  return { gaps, nearby };
+}
+
+/** Puts a stop into a day at the spot its time/when belongs (not just at the end). */
+export function placeInDay(trip, id, dayNum, when = '', actor = 'Karan', ts = Date.now()) {
+  if (!trip?.stops?.[id]) return trip;
+  const next = structuredClone(trip);
+  const s = next.stops[id];
+  if (when && !s.time) s.when = when;
+  s.day = Number(dayNum);
+  const h = stopHour(s) ?? 12;
+  const others = dayStops(next, s.day).filter((x) => x.id !== id);
+  const after = others.find((x) => (stopHour(x) ?? 12) > h);
+  if (after) {
+    const before = others[others.indexOf(after) - 1];
+    s.order = before ? (Number(before.order) + Number(after.order)) / 2 : Number(after.order) - 1;
+  } else {
+    s.order = (others.length ? Math.max(...others.map((x) => Number(x.order) || 0)) : 0) + 1;
+  }
+  stamp(s, actor, ts);
+  return next;
+}
+
+/** Adds an Eat & drink place to a day as a stop ("Dinner at X"), in the right part of the day. */
+export function addPlaceToDay(trip, placeId, dayNum, band = 'evening', actor = 'Karan', ts = Date.now()) {
+  const p = (trip.places || []).find((x) => x.id === placeId);
+  if (!p) return trip;
+  const verb = p.kind === 'bar' ? 'Drinks at' : band === 'morning' ? 'Breakfast at' : band === 'afternoon' ? 'Lunch at' : 'Dinner at';
+  const when = band === 'morning' ? 'morning' : band === 'afternoon' ? 'midday' : p.kind === 'bar' ? 'night' : 'evening';
+  let next = addStop(trip, { day: null, title: `${verb} ${p.name}`, when, place: p.query || p.name, veg: p.kind === 'bar' ? '' : p.name, note: p.dishes || '' }, actor, ts);
+  const id = Object.keys(next.stops).find((k) => !trip.stops?.[k]);
+  next.stops[id].score = p.score || null;
+  next.stops[id].zone = p.zone || '';
+  return placeInDay(next, id, dayNum, when, actor, ts);
+}
+
+// ---------------------------------------------------------------- spend estimate
+// Rough per-person THB for an activity by its cost tier, plus daily food and local transport.
+const COST_TIER_THB = { 1: 150, 2: 600, 3: 1800, 4: 4000 };
+/** Estimate of what the plan will still cost on the ground (not prepaid bookings), in AED. */
+export function spendEstimate(trip, fromYmd = '') {
+  const days = tripDayCount(trip);
+  const out = { activitiesAed: 0, foodAed: 0, transportAed: 0, totalAed: 0, days: 0 };
+  const perAed = Number(trip?.currencyRates?.perAed) || 1;
+  const local = (trip?.currency || 'THB') === 'THB';
+  const foodPP = local ? 900 : 60 * perAed; // per person per day, local currency
+  const movePP = local ? 400 : 25 * perAed;
+  for (let d = 1; d <= days; d++) {
+    if (fromYmd && dayYmd(trip, d) < fromYmd) continue;
+    const people = trip.soloFromDay && d >= trip.soloFromDay ? 1 : (trip.travelers || ['a', 'b']).length;
+    out.days++;
+    for (const s of dayStops(trip, d)) {
+      if (s.done) continue;
+      const tier = Number(s.score?.cost) || 0;
+      if (tier) out.activitiesAed += ((local ? COST_TIER_THB[tier] : COST_TIER_THB[tier] / 9.35 * perAed) * people) / perAed;
+    }
+    out.foodAed += (foodPP * people) / perAed;
+    out.transportAed += (movePP * people) / perAed;
+  }
+  out.totalAed = out.activitiesAed + out.foodAed + out.transportAed;
+  return out;
+}
+
+/** Pastes a list (Google Keep note, WhatsApp, anything) into separate lines: strips bullets and checkboxes. */
+export function splitPastedList(text = '') {
+  return String(text).split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*•▪◦·]|\d+[.)]|\[[ xX]?\]|[☐☑✓✔︎✅□■]|-\s*\[[ xX]?\])\s*/u, '').replace(/^\s*(?:\[[ xX]?\]|[☐☑✓✔✅□])\s*/u, '').trim())
+    .filter((l) => l && l.length <= 120 && !/^(packing|packing list|to pack|list)\s*:?$/i.test(l));
+}
+
 // ---------------------------------------------------------------- spend
 export const SPEND_CATEGORIES = [
   { id: 'food', label: 'Food', icon: '🍜', words: /food|lunch|dinner|breakfast|brunch|cafe|coffee|meal|snack|drink|beer|juice|restaurant|market|smoothie|ice ?cream|water/i },
@@ -579,7 +698,7 @@ export const deleteExpense = (trip, id) => deleteFromList(trip, 'expenses', 'del
 
 /** Totals in AED and INR: overall, today, per category, per payer, per date (newest first). */
 export function spendSummary(trip, today = '') {
-  const out = { aed: 0, inr: 0, count: 0, todayAed: 0, byCategory: {}, byPayer: {}, byDate: [] };
+  const out = { aed: 0, inr: 0, count: 0, todayAed: 0, prepaidAed: 0, prepaid: [], byCategory: {}, byPayer: {}, byDate: [] };
   const dates = new Map();
   for (const ex of trip?.expenses || []) {
     const v = convertSpend(trip, ex.amount, ex.currency);
@@ -589,6 +708,7 @@ export function spendSummary(trip, today = '') {
     if (ex.date === today) out.todayAed += v.aed;
     out.byCategory[ex.category] = (out.byCategory[ex.category] || 0) + v.aed;
     out.byPayer[ex.paidBy] = (out.byPayer[ex.paidBy] || 0) + v.aed;
+    if (ex.prepaid) { out.prepaidAed += v.aed; out.prepaid.push(ex); continue; }
     if (!dates.has(ex.date)) dates.set(ex.date, { date: ex.date, aed: 0, items: [] });
     const d = dates.get(ex.date);
     d.aed += v.aed;

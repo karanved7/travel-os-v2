@@ -393,9 +393,9 @@ function renderTripInfo(t) {
   if (!t.tentative || !t.draft) return '';
   const d = t.draft;
   const row = (label, v) => (v ? `<div class="brief-line"><span class="muted small" style="min-width:64px">${label}</span><span>${esc(v)}</span></div>` : '');
-  return `<details class="card trip-info"><summary><span><b>Trip idea</b> · dates are tentative</span><span class="muted small">Details ▾</span></summary>
+  return `<details class="card trip-info"><summary><span><b>About this trip</b> · dates not booked yet</span><span class="muted small">▾</span></summary>
     ${row('Why', d.whyTheseDates)}${row('Season', d.bestSeason)}${row('Flights', d.flights)}${row('Budget', d.budgetNote)}${row('Veg', d.vegNotes)}${row('Visa', d.visaNote)}
-    <div class="actions" style="padding:0 14px 12px"><button class="btn btn-sm" data-act="trip-confirm">It's booked: make it a real trip</button></div>
+    <div class="actions" style="padding:0 14px 12px"><button class="btn btn-sm" data-act="trip-confirm">Tickets booked</button></div>
   </details>`;
 }
 
@@ -481,6 +481,7 @@ function renderDay(t, d, status, prevBase, now, wx = {}, tips = []) {
       </div>
       ${sub}${tipHtml}
       <div class="day-body">${rows || '<div class="empty">Nothing planned yet. Tap + or drag an idea here.</div>'}</div>
+      ${renderGaps(t, d)}
       ${ui.addingDay === d ? renderAddRow(d) : ''}
     </article>`;
 }
@@ -533,6 +534,15 @@ function placeSheet(id) {
       ${p.id ? `<button class="btn btn-danger" data-act="place-del" data-id="${esc(p.id)}">Delete</button>` : ''}
     </div>
   `, `place:${p.id}`);
+}
+
+function renderGaps(t, d) {
+  const { gaps, nearby } = E.daySuggestions(t, d);
+  const addBtn = (c, band) => `<button class="gap-add" data-act="gap-add" data-day="${d}" data-kind="${c.type}" data-id="${esc(c.id)}" data-band="${band}">+ Add</button>`;
+  const label = (c) => `${c.type === 'place' ? (c.kind === 'bar' ? '🍹 ' : '🥗 ') : ''}${esc(c.title.length > 34 ? `${c.title.slice(0, 33)}…` : c.title)}`;
+  let html = gaps.map((g) => `<div class="gap gap-${g.band}"><span class="gap-label">${esc(g.label)}</span>${g.pick ? `<span class="gap-pick">${scoreChip(g.pick.score)} ${label(g.pick)}</span>${addBtn(g.pick, g.band)}` : `<button class="gap-add" data-act="add-stop" data-day="${d}">+ Add</button>`}</div>`).join('');
+  if (nearby.length) html += `<div class="nearby"><span class="muted small">Nearby</span>${nearby.map((c) => `<button class="near-chip" data-act="gap-add" data-day="${d}" data-kind="${c.type}" data-id="${esc(c.id)}" data-band="${c.type === 'place' ? 'evening' : ''}">${scoreChip(c.score)} ${label(c)} <b>+</b></button>`).join('')}</div>`;
+  return html;
 }
 
 function renderAddRow(d) {
@@ -653,7 +663,7 @@ function renderPack(t) {
         const late = !x.done && n != null && n < 0;
         return `<div class="item ${x.done ? 'is-done' : ''}">
           <button class="check" data-act="toggle-todo" data-id="${esc(x.id)}" aria-label="Done">${icon.check}</button>
-          <div class="grow"><div class="item-title">${esc(x.text)}</div>${x.due ? `<div class="item-meta" style="${late ? 'color:var(--danger);font-weight:600' : ''}">${x.done && x.doneBy ? `Done by ${esc(x.doneBy)}` : `By ${esc(E.formatYmd(x.due))} · ${esc(relDays(n))}`}</div>` : x.done && x.doneBy ? `<div class="item-meta">Done by ${esc(x.doneBy)}</div>` : ''}</div>
+          <div class="grow"><div class="item-title">${esc(x.text)}</div>${safeUrl(x.link) && !x.done ? `<a class="todo-link" href="${esc(safeUrl(x.link))}" target="_blank" rel="noopener">${esc(x.linkLabel || 'Open link')} ↗</a>` : ''}${x.due ? `<div class="item-meta" style="${late ? 'color:var(--danger);font-weight:600' : ''}">${x.done && x.doneBy ? `Done by ${esc(x.doneBy)}` : `By ${esc(E.formatYmd(x.due))} · ${esc(relDays(n))}`}</div>` : x.done && x.doneBy ? `<div class="item-meta">Done by ${esc(x.doneBy)}</div>` : ''}</div>
           <button class="x-btn" data-act="del-todo" data-id="${esc(x.id)}" aria-label="Delete">×</button>
         </div>`;
       }).join('') || '<div class="empty">Nothing to do. Nice.</div>'}
@@ -680,6 +690,7 @@ function renderPack(t) {
       <div class="grow item-title">${esc(x.text)}</div>
       <button class="x-btn" data-act="del-extra" data-id="${esc(x.id)}" aria-label="Delete">×</button></div>`).join('') || '<div class="empty">No trip-specific items.</div>'}
     <form class="inline-add" data-form="add-extra"><input name="text" placeholder="Add an item for this trip" autocomplete="off" required /><button class="btn btn-primary" type="submit">Add</button></form>
+    <button class="add-link" data-act="paste-list">📋 Paste a list (Google Keep, Notes, WhatsApp)</button>
   </div>`;
   const cats = Array.from(new Set(core.map((x) => x.category || 'Other')));
   html += `<div class="section-label">Every trip <button data-act="reset-pack">Untick all</button></div><div class="card">`;
@@ -715,7 +726,15 @@ function renderSpend(t) {
   const sum = E.spendSummary(t, td);
   const cur = t.currency || 'AED';
   let html = `<div class="card card-pad spend-top">
-    <div class="spend-total"><span class="muted small">Spent so far</span><b>AED ${fmtNum(sum.aed)}</b><span class="muted small">₹${fmtNum(sum.inr)}${sum.todayAed ? ` · today AED ${fmtNum(sum.todayAed)}` : ''}</span></div>
+    <div class="spend-total"><span class="muted small">Paid so far</span><b>AED ${fmtNum(sum.aed)}</b><span class="muted small">₹${fmtNum(sum.inr)}${sum.prepaidAed ? ` · AED ${fmtNum(sum.prepaidAed)} booked ahead` : ''}${sum.todayAed ? ` · today AED ${fmtNum(sum.todayAed)}` : ''}</span></div>
+    ${(() => {
+      const est = E.spendEstimate(t, td);
+      if (!est.days) return '';
+      const total = sum.aed + est.totalAed;
+      return `<div class="estimate"><div class="estimate-row"><span>Still to spend (estimate)</span><b>≈ AED ${fmtNum(est.totalAed, 0)}</b></div>
+        <div class="muted small">Activities ${fmtNum(est.activitiesAed)} · food ${fmtNum(est.foodAed)} · local transport ${fmtNum(est.transportAed)}, for ${est.days} day${est.days === 1 ? '' : 's'} left</div>
+        <div class="estimate-row" style="margin-top:4px"><span>Whole trip</span><b>≈ AED ${fmtNum(total)}</b></div></div>`;
+    })()}
     ${sum.budgetAed ? `<div class="budget"><div class="budget-bar"><i style="width:${Math.min(100, (sum.aed / sum.budgetAed) * 100).toFixed(1)}%;${sum.aed > sum.budgetAed ? 'background:var(--danger)' : ''}"></i></div>
       <button class="link-btn small" data-act="spend-budget">${sum.aed > sum.budgetAed ? `AED ${fmtNum(sum.aed - sum.budgetAed)} over` : `AED ${fmtNum(sum.budgetAed - sum.aed)} left`} of AED ${fmtNum(sum.budgetAed)}</button></div>`
       : `<button class="link-btn small" data-act="spend-budget">Set a budget</button>`}
@@ -730,6 +749,11 @@ function renderSpend(t) {
     const top = cats[0]?.[1] || 1;
     html += `<div class="section-label">Where it went</div><div class="card card-pad">${cats.map(([id, v]) => `<div class="cat-row"><span>${catOf(id).icon}</span><span class="cat-name">${esc(catOf(id).label)}</span><span class="cat-bar"><i style="width:${((v / top) * 100).toFixed(1)}%"></i></span><b>AED ${fmtNum(v)}</b></div>`).join('')}
       ${Object.keys(sum.byPayer).length > 1 ? `<div class="muted small" style="margin-top:8px">${Object.entries(sum.byPayer).map(([n, v]) => `${esc(n)} paid AED ${fmtNum(v)}`).join(' · ')}</div>` : ''}</div>`;
+    if (sum.prepaid.length) {
+      html += `<div class="section-label">Booked ahead<span class="muted small" style="text-transform:none;letter-spacing:0">AED ${fmtNum(sum.prepaidAed)}</span></div><div class="card"><details class="zone"><summary><span class="small">${sum.prepaid.length} flights and stays</span><span class="muted small">Show ▾</span></summary>
+        ${sum.prepaid.map((x) => `<button class="list-btn" data-act="spend-edit" data-id="${esc(x.id)}"><span>${catOf(x.category).icon}</span><span class="grow"><div><b>${esc(x.note || catOf(x.category).label)}</b></div></span><span class="amt"><b>${esc(money(x.amount, x.currency, t))}</b>${x.currency !== 'AED' ? `<span class="sub">AED ${fmtNum(E.convertSpend(t, x.amount, x.currency).aed, 0)}</span>` : ''}</span></button>`).join('')}
+      </details></div>`;
+    }
     for (const d of sum.byDate) {
       html += `<div class="section-label">${esc(d.date === td ? 'Today' : E.formatYmd(d.date))}<span class="muted small" style="text-transform:none;letter-spacing:0">AED ${fmtNum(d.aed)}</span></div><div class="card">
         ${d.items.map((x) => `<button class="list-btn" data-act="spend-edit" data-id="${esc(x.id)}"><span>${catOf(x.category).icon}</span><span class="grow"><div><b>${esc(x.note || catOf(x.category).label)}</b></div>${x.paidBy !== who() ? `<div class="sub">${esc(x.paidBy)} paid</div>` : ''}</span><span class="amt"><b>${esc(money(x.amount, x.currency, t))}</b>${x.currency !== 'AED' ? `<span class="sub">AED ${fmtNum(E.convertSpend(t, x.amount, x.currency).aed, 1)}</span>` : ''}</span></button>`).join('')}
@@ -815,15 +839,9 @@ function renderKitBody(t) {
 function tripGroups(openId, cardStyle = '') {
   const all = Object.values(ws.trips).sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
   const row = (x) => `<button class="list-btn" data-act="switch-trip" data-id="${esc(x.id)}"><span style="font-size:22px">${esc(x.flag || '🌍')}</span>
-    <span class="grow"><div><b>${esc(x.name)}</b></div><div class="sub">${esc(tripDates(x))}${x.tentative ? ' · tentative' : ''}</div></span>${x.id === openId ? '<span class="pill pill-accent">Open</span>' : '<span class="go">›</span>'}</button>`;
-  const booked = all.filter((x) => !x.tentative);
-  const ideas = all.filter((x) => x.tentative && x.draft?.tier !== 'bucket-list');
-  const bucket = all.filter((x) => x.tentative && x.draft?.tier === 'bucket-list');
+    <span class="grow"><div><b>${esc(x.name)}</b></div><div class="sub">${esc(tripDates(x))}${x.tentative ? ' · dates not booked' : ''}</div></span>${x.id === openId ? '<span class="pill pill-accent">Open</span>' : '<span class="go">›</span>'}</button>`;
   const st = cardStyle ? ` style="${cardStyle}"` : '';
-  let html = `<div class="card"${st}>${booked.map(row).join('')}</div>`;
-  if (ideas.length) html += `<div class="section-label">Trip ideas</div><div class="card"${st}>${ideas.map(row).join('')}</div>`;
-  if (bucket.length) html += `<div class="section-label">Bucket list</div><div class="card"${st}><details class="zone" ${bucket.some((x) => x.id === openId) ? 'open' : ''}><summary><span>${bucket.length} trips, 2027–2031</span><span class="muted small">Show ▾</span></summary>${bucket.map(row).join('')}</details></div>`;
-  return html;
+  return `<div class="card"${st}>${all.map(row).join('')}</div>`;
 }
 
 // ---------- More
@@ -1158,7 +1176,43 @@ document.addEventListener('click', (ev) => {
       break;
     }
     case 'place-del': closeSheet(); commitTrip(E.deletePlace(t, id), 'Deleted'); break;
-    case 'trip-confirm': commitTrip(E.setTripMeta(t, { tentative: false }, who()), 'Moved to your trips'); break;
+    case 'trip-confirm': commitTrip(E.setTripMeta(t, { tentative: false }, who()), 'Marked as booked. Update the dates from More › Update this trip if they changed.'); break;
+    case 'paste-list':
+      openSheet(`<h2>Paste a packing list</h2>
+        <p class="muted small" style="margin-top:-6px">In Google Keep, open Karan's note › ⋮ › Copy, or select all and copy. Paste it here: one item per line, checkboxes and bullets are cleaned up, items already on the list are skipped.</p>
+        <div class="field"><textarea data-paste="text" class="code-area" placeholder="☐ Sunscreen&#10;☐ Dry bag&#10;☐ Chargers"></textarea></div>
+        <div class="field"><label>Add to</label><div class="chips"><button class="chip is-on" data-act="paste-target" data-target="trip">This trip</button><button class="chip" data-act="paste-target" data-target="core">Every trip</button></div></div>
+        <div class="actions"><button class="btn btn-primary" data-act="paste-save">Add items</button></div>`, 'paste');
+      ui.pasteTarget = 'trip';
+      break;
+    case 'paste-target':
+      ui.pasteTarget = el.dataset.target;
+      document.querySelectorAll('#sheet-body [data-act="paste-target"]').forEach((c) => c.classList.toggle('is-on', c === el));
+      break;
+    case 'paste-save': {
+      const lines = E.splitPastedList($('#sheet-body [data-paste="text"]')?.value || '');
+      const have = new Set([...(ws.corePackingList || []), ...(t.packingExtras || [])].map((x) => String(x.text).toLowerCase().trim()));
+      const fresh = lines.filter((l) => !have.has(l.toLowerCase()));
+      if (!fresh.length) { toast(lines.length ? 'All already on the list' : 'Nothing to add'); break; }
+      closeSheet();
+      if (ui.pasteTarget === 'core') {
+        let next = ws;
+        fresh.forEach((l, i) => { next = E.addCorePacking(next, { text: l, category: 'From Keep' }, who(), Date.now() + i); });
+        commitWs(next, `Added ${fresh.length} item${fresh.length === 1 ? '' : 's'}`);
+      } else {
+        let next = t;
+        fresh.forEach((l, i) => { next = E.addExtra(next, l, who(), Date.now() + i); });
+        commitTrip(next, `Added ${fresh.length} item${fresh.length === 1 ? '' : 's'}`);
+      }
+      break;
+    }
+    case 'gap-add': {
+      const day = Number(el.dataset.day);
+      const band = el.dataset.band || 'evening';
+      const next = el.dataset.kind === 'place' ? E.addPlaceToDay(t, id, day, band, who()) : E.placeInDay(t, id, day, '', who());
+      commitTrip(next, `Added to ${E.dayLabel(t, day)}`);
+      break;
+    }
     case 'wx-pack': commitTrip(E.addExtra(t, el.dataset.text, who()), 'Added to packing'); break;
     case 'kit-seg': prefs.kitSeg = el.dataset.seg; savePrefs(); render(); break;
     case 'spend-edit': spendSheet(id); break;

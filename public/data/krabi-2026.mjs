@@ -7,13 +7,13 @@ export const KRABI_SEED_TS = 1796083200000;
 
 // Bump when the plan below changes: the server then refreshes the live copy once
 // (stops and bookings nobody has edited by hand), so phones pick up the new plan.
-export const KRABI_SEED_VERSION = 3;
+export const KRABI_SEED_VERSION = 4;
 
 export const KRABI_PLAN_TEXT = `# Krabi & Koh Phi Phi
 Fri, 11 Dec 2026 (Holiday Inn Ao Nang): KBV arrival (11:00) → Check in, nap & pool (afternoon) → Ao Nang Beach (sunset)
 Sat, 12 Dec 2026 (Holiday Inn Ao Nang): Din Daeng Doi sunrise (05:00) → Ao Thalane mangrove kayak (08:00) → Lunch & AC rest (midday) → Monkey Trail (sunset) → Ao Nang Night Market (night)
 Sun, 13 Dec 2026 (Holiday Inn Ao Nang): Scuba: pool session + 2 boat dives (morning) → Nopparat Thara (sunset)
-Mon, 14 Dec 2026 (Holiday Inn → Blue Tara): Dragon Crest hike (07:30) → Tubkaek Beach lunch & swim (midday) → Check in & massage (afternoon) → Reeve Beach Club (evening)
+Mon, 14 Dec 2026 (Holiday Inn → Blue Tara): Dragon Crest hike (07:30) → Tubkaek Beach lunch & swim (midday) → Check in & massage (afternoon)
 Tue, 15 Dec 2026 (Blue Tara): Hong Island tour: Hong Lagoon, 360° Viewpoint, Lao Lading, Pakbia (morning) → Pool & rest (afternoon) → Ao Nang Beach walk (sunset)
 Wed, 16 Dec 2026 (Blue Tara · Railay day trip): Longtail to Railay (07:30) → Rock climbing, half-day course (08:30) → Phra Nang Cave Beach (midday) → Railay Viewpoint & Princess Lagoon (afternoon) → Railay West (sunset) → Longtail back to Ao Nang (night)
 Thu, 17 Dec 2026 (Blue Tara → Koh Phi Phi): Ferry to Phi Phi (morning) → Long Beach shark snorkel (afternoon) → Phi Phi Viewpoints 1–3 (sunset) → Loh Dalum (night)
@@ -130,6 +130,36 @@ const SCORES = [
   ['Slinky Beach Bar', [3, 4.2, 5, 1, 2]],
   ['Banana Bar', [3, 4.3, 4, 1, 2]]
 ];
+const SCORES_EXTRA = [
+  ['Krabi Town Walking Street', [3, 4.3, 3, 1, 1]],
+  ['Wat Kaew Korawaram', [2, 4.5, 2, 1, 1]],
+  ['Pai Plong Beach', [2, 4.4, 2, 1, 1]],
+  ['Tonsai Beach', [3, 4.4, 2, 1, 1]],
+  ['Laem Tong Beach', [3, 4.5, 2, 2, 2]]
+];
+SCORES.push(...SCORES_EXTRA);
+// Zone of each stop / idea / place (for "nearby" suggestions): aonang, north, railay, phiphi, islands, town, inland.
+const ZONES = [
+  ['KBV arrival', 'aonang'], ['Check in', 'aonang'], ['Ao Nang', 'aonang'], ['Lunch & AC rest', 'aonang'], ['Monkey Trail', 'aonang'],
+  ['Scuba', 'aonang'], ['Nopparat Thara', 'aonang'], ['Pool & rest', 'aonang'], ['Speedboat to Ao Nang', 'aonang'], ['Nomads', 'aonang'],
+  ['See Radhika off', 'aonang'], ['Thai massage', 'aonang'], ['Massage + farewell', 'aonang'], ['Reeve Beach Club', 'aonang'], ['Fossil Shell Beach', 'aonang'], ['Pai Plong', 'aonang'],
+  ['Din Daeng Doi', 'north'], ['Ao Thalane', 'north'], ['Dragon Crest', 'north'], ['Tubkaek', 'north'], ['Klong Muang', 'north'], ['Kuan Nom Saow', 'north'],
+  ['Klong Root', 'north'], ['Bor Thor', 'north'], ['Mirror Lake', 'north'],
+  ['Hong Island', 'islands'], ['7 Islands', 'islands'], ['4 Islands', 'islands'], ['Koh Pu', 'islands'],
+  ['Longtail', 'railay'], ['Rock climbing', 'railay'], ['Phra Nang', 'railay'], ['Railay', 'railay'], ['Tonsai', 'railay'],
+  ['Ferry to Phi Phi', 'phiphi'], ['Long Beach', 'phiphi'], ['Phi Phi', 'phiphi'], ['Loh Dalum', 'phiphi'], ['Sunrise tour', 'phiphi'], ['Laem Tong', 'phiphi'],
+  ['Black Crab Pier', 'town'], ['Krabi Town', 'town'], ['Tiger Cave', 'town'], ['Wat Kaew', 'town'],
+  ['Bamboo rafting', 'inland'], ['Emerald Pool', 'inland'], ['Ethical elephant', 'inland'],
+  // eat & drink
+  ['PLANT-ERIAN', 'aonang'], ['Pure Vegetarian Govinda', 'aonang'], ['The Hilltop', 'aonang'], ['The Brightside', 'aonang'], ['Kodam Kitchen', 'aonang'],
+  ['Hello Blue Monkey', 'aonang'], ['Thongyib Thongyod', 'aonang'], ['Khaothong Hill', 'north'], ['Din Daeng Doi Summit Cafe', 'north'],
+  ['Kuan Nom Saow Viewpoint (06', 'north'], ['Chalita Cafe', 'town'], ['Efe Mediterranean', 'phiphi'], ['The Last Fisherman', 'aonang'],
+  ['Chillout Bar', 'railay'], ['Slinky Beach Bar', 'phiphi'], ['Banana Bar', 'phiphi']
+];
+// Places that only make sense at one time of day.
+const PLACE_WHEN = { Din: 'sunrise', Kuan: 'afternoon', Thongyib: 'morning' };
+const zoneFor = (title) => ZONES.find(([prefix]) => String(title).toLowerCase().startsWith(prefix.toLowerCase()))?.[1] || '';
+
 const scoreFor = (title) => {
   const hit = SCORES.find(([prefix]) => String(title).toLowerCase().startsWith(prefix.toLowerCase()));
   if (!hit) return null;
@@ -153,7 +183,13 @@ const POOL = [
   ['Bor Thor sea-cave kayak', {}],
   ['Ethical elephant sanctuary (no-touch)', { when: 'morning' }],
   ['Mirror Lake & Nong Thale lagoon', {}],
-  ['Fossil Shell Beach', { when: 'sunset' }]
+  ['Fossil Shell Beach', { when: 'sunset' }],
+  ['Reeve Beach Club', { when: 'evening', note: 'Cancelled from Mon 14. Fire show at night if you want it back.' }],
+  ['Krabi Town Walking Street (Fri–Sun night)', { when: 'night', note: 'Weekend night market in Krabi Town: street food, live music.' }],
+  ['Wat Kaew Korawaram (white temple)', { when: 'morning', note: 'Krabi Town. Covered shoulders and knees.' }],
+  ['Pai Plong Beach', { when: 'afternoon', note: 'End of the Monkey Trail; quieter than Ao Nang.' }],
+  ['Tonsai Beach', { when: 'afternoon', note: 'Next to Railay West: climbers, hammocks, cheaper food.' }],
+  ['Laem Tong Beach', { when: 'afternoon', note: 'North tip of Phi Phi by longtail; calm water, snorkelling.' }]
 ];
 
 const BOOKINGS = [
@@ -170,18 +206,19 @@ const BOOKINGS = [
   { id: 'bk-mainland', kind: 'stay', service: 'Mainland stay (Karan)', dates: '21–24 Dec · 3 nights', checkIn: '2026-12-21', checkOut: '2026-12-24', status: 'Action needed', nextStep: 'Book 3 nights, 21–24 Dec', code: '', amount: '', details: 'Simplest: extend Nomads. Or a quiet hotel in Ao Nang (~40 min to KBV).', linkUrl: 'https://www.booking.com/searchresults.html?ss=Ao+Nang&checkin=2026-12-21&checkout=2026-12-24&group_adults=1' }
 ].map((b) => ({ ...b, updatedAt: KRABI_SEED_TS }));
 
+const g = (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
 const TODOS = [
-  ['kr-td-tdac', 'Thailand Digital Arrival Card for both of you', '2026-12-08'],
-  ['kr-td-dive', 'Tell Sawasdee Divers: pool + 2 boat dives on Sun 13 Dec', '2026-12-07'],
-  ['kr-td-phiphi', 'Pick the Phi Phi stay (Indigo cancel deadline Mon 14 Dec 13:59)', '2026-12-14'],
-  ['kr-td-railay', 'Cancel the Railay Airbnb before Wed 16 Dec 14:00', '2026-12-16'],
-  ['kr-td-mainland', 'Book the mainland stay for 21–24 Dec (3 nights)', '2026-12-10'],
-  ['kr-td-hilink', 'Ask Holiday Inn to link both bookings (same room)', '2026-12-10'],
-  ['kr-td-cash', 'Withdraw THB for fees (Din Daeng Doi 50, Dragon Crest 200, Hong 300, Maya 400, climbing ~1,500 each)', '2026-12-11'],
-  ['kr-td-emerald', 'Book the 7 Islands sunset + plankton tour for Fri 18 (pickup after the 12:00 speedboat)', '2026-12-17'],
-  ['kr-td-ddd', 'Book a 05:00 driver for Din Daeng Doi + Ao Thalane on Sat 12, and check the tide', '2026-12-11'],
-  ['kr-td-climb', 'Book a half-day rock climbing course in Railay for Wed 16 morning', '2026-12-15']
-].map(([id, text, due]) => ({ id, text, due, done: false, doneBy: null, updatedAt: KRABI_SEED_TS }));
+  ['kr-td-tdac', 'Thailand Digital Arrival Card for both of you', '2026-12-08', 'https://tdac.immigration.go.th/', 'Official TDAC site (free)'],
+  ['kr-td-dive', 'Tell Sawasdee Divers: pool + 2 boat dives on Sun 13 Dec', '2026-12-07', 'https://wa.me/66655399770', 'WhatsApp +66 65 539 9770'],
+  ['kr-td-phiphi', 'Pick the Phi Phi stay (Indigo cancel deadline Mon 14 Dec 13:59)', '2026-12-14', 'https://www.makemytrip.com/', 'MakeMyTrip › My Trips'],
+  ['kr-td-railay', 'Cancel the Railay Airbnb before Wed 16 Dec 14:00', '2026-12-16', 'https://www.airbnb.ae/trips', 'Airbnb › Trips (code HMRWQ8MQFM)'],
+  ['kr-td-mainland', 'Book the mainland stay for 21–24 Dec (3 nights)', '2026-12-10', 'https://www.hostelworld.com/hostels/p/316736/nomads-ao-nang-beach/', 'Extend Nomads on Hostelworld'],
+  ['kr-td-hilink', 'Ask Holiday Inn to link both bookings (same room)', '2026-12-10', 'https://www.ihg.com/', 'IHG app › Stays (#28672398 + #81678293)'],
+  ['kr-td-cash', 'Withdraw THB for fees (Din Daeng Doi 50, Dragon Crest 200, Hong 300, Maya 400, climbing ~1,500 each)', '2026-12-11', '', ''],
+  ['kr-td-emerald', 'Book the 7 Islands sunset + plankton tour for Fri 18 (pickup after the 12:00 speedboat)', '2026-12-17', 'https://www.getyourguide.com/s/?q=7%20islands%20sunset%20plankton%20Krabi', 'GetYourGuide (or any Ao Nang tour desk)'],
+  ['kr-td-ddd', 'Book a 05:00 driver for Din Daeng Doi + Ao Thalane on Sat 12, and check the tide', '2026-12-11', g('Ao Nang private driver half day Din Daeng Doi sunrise'), 'Hotel desk, or Grab the night before'],
+  ['kr-td-climb', 'Book a half-day rock climbing course in Railay for Wed 16 morning', '2026-12-15', g('Railay rock climbing half day course beginner'), 'Basecamp Tonsai / Real Rocks / King Climbers']
+].map(([id, text, due, link, linkLabel]) => ({ id, text, due, link, linkLabel, done: false, doneBy: null, updatedAt: KRABI_SEED_TS }));
 
 export function createKrabi2026Trip() {
   const trip = createTripFromPlan(parsePlanText(KRABI_PLAN_TEXT, { refYmd: '2026-12-01' }), {
@@ -220,6 +257,8 @@ export function createKrabi2026Trip() {
   for (const s of Object.values(trip.stops)) {
     const sc = scoreFor(s.title);
     if (sc) s.score = sc;
+    const z = zoneFor(s.title);
+    if (z) s.zone = z;
   }
 
   trip.bookings = BOOKINGS;
@@ -348,7 +387,18 @@ export function createKrabi2026Trip() {
   trip.places = [
     ...trip.vegZones.flatMap((z) => z.places.map((p) => ({ kind: 'food', name: p.name, area: z.zone, dishes: p.dishes, query: p.mapsQuery }))),
     ...BARS.map((b) => ({ kind: 'bar', ...b }))
-  ].map((p) => ({ id: `kr-pl-${slug(p.name)}`, note: '', ...p, score: scoreFor(p.name), updatedAt: KRABI_SEED_TS, updatedBy: 'seed' }));
+  ].map((p) => ({ id: `kr-pl-${slug(p.name)}`, note: '', ...p, score: scoreFor(p.name), zone: zoneFor(p.name), when: PLACE_WHEN[p.name.split(' ')[0]] || '', updatedAt: KRABI_SEED_TS, updatedBy: 'seed' }));
+
+  // Already paid (from the booking confirmations), so Spend starts with the real numbers.
+  trip.expenses = [
+    ['kr-ex-flt-karan', 2695.65, 'AED', 'transport', 'flydubai return (Karan)', '2026-12-11'],
+    ['kr-ex-flt-radhika', 1772, 'AED', 'transport', 'flydubai (Radhika)', '2026-12-11'],
+    ['kr-ex-hi-2n', 12294.54, 'THB', 'stay', 'Holiday Inn Ao Nang, 2 nights + transfer', '2026-12-11'],
+    ['kr-ex-hi-1n', 6179.25, 'THB', 'stay', 'Holiday Inn Ao Nang, 1 night', '2026-12-13'],
+    ['kr-ex-bluetara', 1045.35, 'AED', 'stay', 'Blue Tara, 3 nights', '2026-12-14'],
+    ['kr-ex-nomads-2b', 2359.23, 'THB', 'stay', 'Nomads, 2 beds', '2026-12-18'],
+    ['kr-ex-nomads-solo', 2370.2, 'THB', 'stay', 'Nomads, Karan 2 nights', '2026-12-19']
+  ].map(([id, amount, currency, category, note, date]) => ({ id, amount, currency, category, note, date, paidBy: 'Karan', prepaid: true, createdAt: KRABI_SEED_TS, updatedAt: KRABI_SEED_TS, updatedBy: 'seed' }));
 
   trip.chefCards = [
   {
