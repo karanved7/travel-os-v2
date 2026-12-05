@@ -1,5 +1,5 @@
 // Bucket-list draft trips: lighter plans with tentative dates spread over 2027–2031. Plain data, no side effects.
-// Combined: Ha Long Bay → Vietnam, Victoria Falls → Tanzania, London → Scotland, Angel Falls → Galápagos. Capri moved into Europe Summer 2027 (porto-azores-2027), NZ into aus-nz-2027.
+// Combined: Ha Long Bay → Vietnam, Victoria Falls → Tanzania, London → Scotland, Angel Falls → Galápagos. NZ merged into aus-nz-2027 (Dec 2027); Capri moved to Sep 2028.
 // Generated once from a spec, then hand-editable.
 export const bucketListTrips = [
   {
@@ -25,9 +25,11 @@ export const bucketListTrips = [
     "vegNotes": "Easy: Indian restaurants everywhere, Omani dal, veg mezze, dates and kahwa.",
     "visaNote": "Indian passports with UAE residence: Oman eVisa / visa on arrival for GCC residents, check before driving.",
     "bookingTips": [
-      "Sultan Qaboos Grand Mosque visitor hours ~08:00–11:00, Sat–Thu, dress covered: it is on the drive home on Mon 3 Jan.",
-      "Wadi Shab: swim shoes + dry bag for the cave pool.",
-      "New Year desert camps book out: reserve Wahiba early."
+      "Wahiba Sands desert camp for New Year's Eve (e.g. Desert Nights, Arabian Oryx) · booking.com or direct · book by Sep 2027, New Year sells out",
+      "Oman eVisa if needed (evisa.rop.gov.om) and Oman car insurance for a UAE car (at the Hatta border or online) · 2 weeks ahead",
+      "Stays in Muscat (Mutrah/Qurum) and Nizwa (heritage inns) · booking.com · 1–2 months ahead",
+      "Sultan Qaboos Grand Mosque visitor hours ~08:00–11:00, Sat–Thu, dress covered: it is on the drive home Mon 3 Jan",
+      "Wadi Shab: swim shoes + dry bag for the cave pool; go early before tour groups"
     ],
     "planText": "# Oman Road Trip, New Year 2028\nThu, 30 Dec 2027 (Muscat, stay TBC): Drive Dubai → Muscat (07:00) → Mutrah Corniche → Mutrah Souq → Royal Opera House (evening)\nFri, 31 Dec 2027 (Wahiba Sands desert camp, stay TBC): Bimmah Sinkhole swim (08:00) → Wadi Shab hike & cave pool swim → Drive to Wahiba Sands → Dune drive (sunset) → New Year's Eve at camp\nSat, 1 Jan 2028 (Nizwa, stay TBC): Desert sunrise walk (early AM) → Wadi Bani Khalid pools → Nizwa Fort → Nizwa Souq (evening)\nSun, 2 Jan 2028 (Nizwa, stay TBC): Jabrin Castle (09:00) → Misfat al Abriyeen village walk → Bahla Fort viewpoint → Easy evening\nMon, 3 Jan 2028 (Departure): Drive Nizwa → Muscat (07:30) → Sultan Qaboos Grand Mosque (09:00) → Drive home to Dubai via Sohar (~5 h)",
     "seedVersion": 2
@@ -229,6 +231,39 @@ export const bucketListTrips = [
       "Jacobite steam train crosses Glenfinnan Viaduct ~10:45 and ~15:00 (check timetable)."
     ],
     "planText": "# London & Scotland 2029\nSat, 9 Jun 2029 (London South Bank, stay TBC): Land LHR → South Bank walk → London Eye → Westminster & Big Ben (evening)\nSun, 10 Jun 2029 (London South Bank, stay TBC): Changing of the Guard, Buckingham Palace (11:00) → St James's Park → British Museum → Covent Garden\nMon, 11 Jun 2029 (London South Bank, stay TBC): Tower of London (09:00) → Tower Bridge → Borough Market lunch → Sky Garden (sunset)\nTue, 12 Jun 2029 (London South Bank, stay TBC): Natural History Museum (10:00) → V&A → Hyde Park → West End show (evening)\nWed, 13 Jun 2029 (Edinburgh Old Town, stay TBC): LNER train King's Cross → Edinburgh (09:00) → Royal Mile → Calton Hill (sunset)\nThu, 14 Jun 2029 (Edinburgh Old Town, stay TBC): Edinburgh Castle (09:30) → Dean Village → Arthur's Seat walk (sunset)\nFri, 15 Jun 2029 (Fort William, stay TBC): Pick up car → Stirling Castle → Loch Lomond → Glencoe Three Sisters viewpoint → Fort William\nSat, 16 Jun 2029 (Portree, Skye, stay TBC): Glenfinnan Viaduct (10:45 train) → Eilean Donan Castle → Skye Bridge → Portree harbour\nSun, 17 Jun 2029 (Portree, Skye, stay TBC): Old Man of Storr walk (07:00) → Kilt Rock → Quiraing → Portree (evening)\nMon, 18 Jun 2029 (Portree, Skye, stay TBC): Fairy Pools walk (09:00) → Talisker distillery area → Neist Point lighthouse (sunset)\nTue, 19 Jun 2029 (Inverness, stay TBC): Drive to Loch Ness → Urquhart Castle → Inverness riverside (evening)\nWed, 20 Jun 2029 (Departure): Flight INV → LHR → DXB"
+  },
+  {
+    "id": "capri-amalfi-2029",
+    "name": "Capri & Amalfi Coast 2028",
+    "destination": "Sorrento, Capri & Positano, Italy",
+    "flag": "🇮🇹",
+    "status": "draft",
+    "tentative": true,
+    "tier": "bucket-list",
+    "region": "Europe & Med",
+    "startDate": "2028-09-22",
+    "endDate": "2028-09-27",
+    "idealNights": 5,
+    "bestSeason": "May–Jun and Sep (warm sea, ferries running, fewer day-trippers than Jul–Aug).",
+    "whyTheseDates": "Moved into summer 2028 with the other Europe trips (Croatia Jun, Norway Jul, Prague Sep). Late September is calmer and the sea is still 23°C.",
+    "currency": "EUR",
+    "travelers": [
+      "Karan",
+      "Radhika"
+    ],
+    "flights": "One stop DXB–NAP (via Rome, Istanbul, Doha) or Emirates to Rome + 1 h 10 train to Naples. ~AED 2,500–3,500 return. Ferries/hydrofoils Sorrento–Capri–Positano.",
+    "vegNotes": "Very easy: pizza, pasta al pomodoro, caprese, lemon everything; \"senza carne, senza acciughe\".",
+    "visaNote": "Schengen visa.",
+    "bookingTips": [
+      "Schengen visa (if none valid) via VFS Italy UAE · 6–8 weeks ahead",
+      "Flights DXB ⇄ NAP · emirates.com / flydubai.com / ita-airways.com · book ~4 months ahead",
+      "Stays: Sorrento, Capri (pricey, book first) and Positano · booking.com, free cancellation · ~4 months ahead",
+      "Ferries Sorrento → Capri → Positano · NLG / Alilauro / SNAV · 1 week ahead",
+      "Blue Grotto opens only in calm seas: go first thing, Sat 23 with Sun 24 as backup",
+      "Path of the Gods: one-way ~3 h, start by 08:00, bus back from Positano"
+    ],
+    "planText": "# Capri & Amalfi Coast 2028\nFri, 22 Sep 2028 (Sorrento, stay TBC): Land NAP → Transfer to Sorrento → Piazza Tasso → Villa Comunale terrace (sunset)\nSat, 23 Sep 2028 (Capri, stay TBC): Ferry to Capri (08:30) → Blue Grotto (calm sea) → Monte Solaro chairlift, Anacapri → Piazzetta, Capri town (evening)\nSun, 24 Sep 2028 (Capri, stay TBC): Gardens of Augustus (09:00) → Via Krupp viewpoint → Boat round the island & Faraglioni → Arco Naturale walk (sunset)\nMon, 25 Sep 2028 (Positano, stay TBC): Ferry Capri → Positano → Spiaggia Grande swim → Positano (sunset)\nTue, 26 Sep 2028 (Positano, stay TBC): Path of the Gods hike, Bomerano → Nocelle (08:00) → Amalfi town → Villa Rufolo, Ravello\nWed, 27 Sep 2028 (Departure): Transfer to NAP → Flight to DXB",
+    "seedVersion": 2
   },
   {
     "id": "nepal-2029",

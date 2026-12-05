@@ -1,17 +1,19 @@
 // Offline-first shell, versioned. Every file of one release is cached together, so a weak
 // signal can never mix new and old modules. A deploy changes VERSION (scripts/stamp-sw.mjs),
 // the browser installs the new set in the background, and the page reloads once onto it.
-const VERSION = "c8454b7732b1";
+const VERSION = "a546bb9ebef6";
 const APP_SHELL = [
   "/",
   "/app.mjs",
   "/data/antalya-2027.mjs",
   "/data/baku-2027.mjs",
+  "/data/drafts/aus-nz-2027.mjs",
   "/data/drafts/bucket-list.mjs",
   "/data/drafts/croatia-2027.mjs",
   "/data/drafts/index.mjs",
   "/data/drafts/philippines-2028.mjs",
   "/data/drafts/porto-azores-2027.mjs",
+  "/data/drafts/spain-2027.mjs",
   "/data/krabi-2026.mjs",
   "/data/seeds.mjs",
   "/icons/icon-192.svg",

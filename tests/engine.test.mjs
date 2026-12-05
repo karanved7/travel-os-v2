@@ -497,7 +497,7 @@ test('seed upgrade: the live copy takes the new plan once, keeps hand edits, dro
 test('trip ideas ship as real tentative trips; the server adds them once and respects deletes', async () => {
   const { getSeedTrips } = await import('../public/data/seeds.mjs');
   const seeds = getSeedTrips();
-  assert.equal(seeds.length, 24);
+  assert.equal(seeds.length, 25);
   for (const t of seeds.slice(3)) {
     assert.equal(t.tentative, true, t.id);
     assert.ok(t.draft?.tier, t.id);
@@ -509,7 +509,7 @@ test('trip ideas ship as real tentative trips; the server adds them once and res
   old.deletedTripIds = ['oman-2027'];
   const { ws, changed } = E.upgradeSeedTrips(old, seeds, NOW);
   assert.equal(changed, true);
-  assert.equal(Object.keys(ws.trips).length, 23);
+  assert.equal(Object.keys(ws.trips).length, 24);
   assert.ok(!ws.trips['oman-2027']);
   assert.equal(E.upgradeSeedTrips(ws, seeds, NOW + 1).changed, false);
   // Confirming a trip idea syncs per field.

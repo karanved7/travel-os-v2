@@ -6,6 +6,7 @@ export const philippines2028 = {
   flag: '🇵🇭',
   status: 'draft',
   tentative: true,
+  seedVersion: 2,
   startDate: '2028-02-26',
   endDate: '2028-03-12',
   idealNights: 15,
@@ -18,12 +19,17 @@ export const philippines2028 = {
   vegNotes: 'Harder than Thailand: say "walang karne, walang isda" (no meat, no fish) and ask about bagoong (shrimp paste) and fish sauce. El Nido, Siargao (General Luna) and Moalboal have plenty of veg cafés and Indian places; Cebu City has Indian restaurants. Tour boat lunches are usually grilled fish: pre-order veg when booking.',
   visaNote: 'Indian passports: visa-free 14 days only (non-extendable). This trip is 15 days in the country, so it needs the 30-day visa-free category, which requires a valid US/UK/Schengen/Japan/Australia/Canada/Singapore visa (a multi-entry Schengen from the 2027 Europe trips works). Otherwise apply for the e-visa or cut Siquijor.',
   bookingTips: [
-    'Fly Siargao → Manila one day before the international flight: Siargao flights often run late in bad weather.',
-    'Coron day 2 is the wreck dive day for Karan (WWII Japanese wrecks, needs Advanced for most); don\'t stack it with a hike.',
-    'No-fly after diving: book the Sat 4 Mar Coron → Cebu flight for late morning or later (18 h after the last dive).',
-    'Kawasan canyoneering and the Moalboal sardine run are on different days.',
-    'Skip Oslob whale sharks: the animals are fed to keep them in place.',
-    'Book the El Nido → Coron ferry (Montenegro / 2GO fast craft) a few days ahead in Feb–Mar.'
+    'Visa check: valid Schengen/US/UK visa for the 30-day visa-free entry (15 days here) · otherwise e-visa at evisa.gov.ph · sort by Dec 2027',
+    'Flights DXB ⇄ MNL · cebupacificair.com (cheapest), philippineairlines.com or emirates.com · book ~4 months ahead (by Oct 2027); Eid week fills fast',
+    'Domestic chain: AirSWIFT MNL → El Nido (air-swift.com, small planes, sells out first), Coron → Cebu and Cebu → Siargao (cebupacificair.com / PAL), Siargao → Manila · book with the long-haul',
+    'El Nido → Coron fast ferry · Montenegro Lines / 2GO via 12go.asia · ~1 week ahead in Feb–Mar',
+    'Stays: El Nido (Corong Corong for sunsets), Coron town, Moalboal Panagsama, Siquijor San Juan, Siargao General Luna, Manila airport hotel · booking.com / agoda.com, free cancellation · ~3 months ahead',
+    'Coron 2-tank wreck dive (Karan, Advanced cert for most wrecks) · PADI 5★ shops in Coron town · 2 weeks ahead; book Sat 4 Mar Coron → Cebu flight for late morning or later (18 h after the last dive)',
+    'El Nido Tours A + C (ask for a veg boat lunch) · your hotel or a private boat via local operators · 2–3 days ahead; eco fee paid in cash',
+    'Kawasan canyoneering (Badian) and Moalboal sardine snorkel · local operators in Moalboal · 1–2 days ahead; on separate days',
+    'Ferries Liloan → Dumaguete → Siquijor and Siquijor → Cebu/Dumaguete · OceanJet / Montenegro via 12go.asia · a few days ahead',
+    'Siargao island hopping + Sugba Lagoon · General Luna operators · 1 day ahead; fly Siargao → Manila a day before the international flight (weather delays)',
+    'Carry PHP cash: ATMs run dry in El Nido and Siquijor. Skip Oslob whale sharks (fed to keep them in place).'
   ],
   sources: [
     'https://dfa.gov.ph/dfa-news/statements-and-advisoriesupdate/36660-visa-free-privileges-for-indian-nationals-entering-the-philippines',
