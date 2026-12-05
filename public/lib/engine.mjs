@@ -526,7 +526,12 @@ export function daySuggestions(trip, dayNum) {
   const used = stops.map((s) => `${s.title} ${s.place || ''} ${s.veg || ''}`.toLowerCase()).join(' | ');
   const bandsTaken = new Set(stops.map((s) => bandOf(stopHour(s) ?? -1)).filter(Boolean));
   const last = tripDayCount(trip);
-  const ideas = poolStops(trip).filter((s) => s.zone && zones.has(s.zone)).map((s) => ({ type: 'stop', id: s.id, title: s.title, score: s.score, when: s.when, fit: fitScore(s.score) ?? 0 }));
+  // Never suggest what clashes with the day: no dive on a hard-hike day (or a hike on a dive day), no dive before a flight.
+  const dayText = `${stops.map((s) => s.title).join(' ')} ${trip.days?.[dayNum]?.base || ''}`;
+  const nextText = `${dayStops(trip, dayNum + 1).map((s) => s.title).join(' ')} ${trip.days?.[dayNum + 1]?.base || ''}`;
+  const clash = (title) => (DIVE_ONLY.test(title) && (HIKE.test(dayText) || FLIGHT.test(nextText) || FLIGHT.test(dayText)))
+    || (HIKE.test(title) && DIVE_ONLY.test(dayText));
+  const ideas = poolStops(trip).filter((s) => s.zone && zones.has(s.zone) && !s.notWanted && !s.droppedByUser && !clash(s.title)).map((s) => ({ type: 'stop', id: s.id, title: s.title, score: s.score, when: s.when, fit: fitScore(s.score) ?? 0 }));
   const places = (trip.places || []).filter((p) => p.zone && zones.has(p.zone) && !used.includes(String(p.name).toLowerCase().split(' (')[0].split(' & ')[0]))
     .map((p) => ({ type: 'place', id: p.id, title: p.name, kind: p.kind, score: p.score, when: p.when || '', fit: fitScore(p.score) ?? 0 }));
   const pool = [...ideas, ...places].sort((a, b) => b.fit - a.fit);
@@ -598,14 +603,51 @@ export function dayFood(trip, dayNum) {
     .sort((a, b) => (fitScore(b.score) ?? 0) - (fitScore(a.score) ?? 0));
   const eat = near.filter((p) => p.kind !== 'bar').slice(0, 2);
   const bar = near.find((p) => p.kind === 'bar') || null;
-  const list = trip.mustTry || [];
-  const dish = list.length ? list[(dayNum - 1) % list.length] : null;
-  return { eat, bar, dish };
+  const dishes = dishPlan(trip)[dayNum] || [];
+  return { eat, bar, dishes, dish: dishes[0] || null };
+}
+
+/**
+ * Must-try dishes go only on days where a stop or a suggested place is genuinely good for them
+ * (each dish's `at` keywords), each dish once, at most 3 a day. Days with no good match get none.
+ */
+const dishCache = new WeakMap();
+export function dishPlan(trip) {
+  if (dishCache.has(trip)) return dishCache.get(trip);
+  const out = {};
+  const list = trip?.mustTry || [];
+  const days = tripDayCount(trip);
+  const text = {};
+  for (let d = 1; d <= days; d++) {
+    const stops = dayStops(trip, d);
+    const zones = new Set(stops.map((s) => s.zone).filter(Boolean));
+    const places = (trip.places || []).filter((p) => p.zone && zones.has(p.zone) && p.kind !== 'bar')
+      .sort((a, b) => (fitScore(b.score) ?? 0) - (fitScore(a.score) ?? 0)).slice(0, 2);
+    const bar = (trip.places || []).find((p) => p.zone && zones.has(p.zone) && p.kind === 'bar');
+    text[d] = [...stops.map((s) => `${s.title} ${s.veg || ''}`), ...places.map((p) => p.name), bar?.name || ''].join(' | ').toLowerCase();
+  }
+  // Most constrained dish first; each goes to its least-loaded matching day (max 3 a day).
+  const cands = list.map((dish) => {
+    const at = (dish.at || []).map((k) => String(k).toLowerCase());
+    const ds = [];
+    if (at.length) for (let d = 1; d <= days; d++) if (at.some((k) => text[d].includes(k))) ds.push(d);
+    return { dish, ds };
+  }).filter((c) => c.ds.length).sort((a, b) => a.ds.length - b.ds.length);
+  for (const { dish, ds } of cands) {
+    const open = ds.filter((d) => (out[d] || []).length < 3);
+    if (!open.length) continue;
+    const d = open.reduce((best, x) => ((out[x] || []).length < (out[best] || []).length ? x : best), open[0]);
+    (out[d] = out[d] || []).push(dish);
+  }
+  for (const d of Object.keys(out)) out[d].sort((a, b) => list.indexOf(a) - list.indexOf(b));
+  dishCache.set(trip, out);
+  return out;
 }
 
 // ---------------------------------------------------------------- deal-breaker risks
 const DIVE = /scuba|dive|diving|snorkel(?!ing tour)/i;
 const DIVE_ONLY = /scuba|\bdives?\b|diving/i;
+const HIKE = /hike|trek|summit|crest|trolltunga/i;
 const FLIGHT = /\bflight\b|\bfly\b|flies|\bFZ ?\d|\bEK ?\d|airport|KBV|DXB/i;
 /**
  * Only things that can break the trip: flying too soon after diving, a night with no bed,
@@ -717,27 +759,160 @@ export function personalFit(score, taste) {
 // Rough per-person THB for an activity by its cost tier, plus daily food and local transport.
 const COST_TIER_THB = { 1: 150, 2: 600, 3: 1800, 4: 4000 };
 /** Estimate of what the plan will still cost on the ground (not prepaid bookings), in AED. */
+/**
+ * Realistic estimate for one day, in the trip currency for the whole group:
+ * food & drink, shopping, activities, local transport. Uses each stop's pricePP / fbPP / lunchIn
+ * when the seed knows real prices, else the cost tier. A day's own `budget` (hand-edited) wins per category.
+ */
+export const EST_CATS = [
+  { id: 'food', label: 'Food & drink', icon: '🍜' },
+  { id: 'activity', label: 'Activities', icon: '🤿' },
+  { id: 'shopping', label: 'Shopping', icon: '🛍️' },
+  { id: 'transport', label: 'Transport', icon: '🛺' }
+];
+const SHOP_STOP = /night market|walking street|krabi town|market|mall|souk|bazaar|shopping/i;
+export function dayEstimate(trip, dayNum) {
+  const perAed = Number(trip?.currencyRates?.perAed) || 1;
+  const thb = (trip?.currency || 'THB') === 'THB';
+  // Per-person daily bases (local currency). THB from Krabi street/mid-range veg prices; others scale from AED.
+  const base = thb ? { food: 1000, shopping: 150, transport: 400 } : { food: 70 * perAed, shopping: 20 * perAed, transport: 30 * perAed };
+  const people = trip.soloFromDay && dayNum >= trip.soloFromDay ? 1 : (trip.travelers || ['a', 'b']).length;
+  const day = trip.days?.[dayNum] || {};
+  const lines = [];
+  let food = base.food * people;
+  let shopping = base.shopping * people;
+  let activity = 0;
+  let lunchIn = false;
+  const hasPrice = (s) => s.pricePP !== '' && s.pricePP != null && Number.isFinite(Number(s.pricePP));
+  // When the trip carries real prices, a stop without one is free (beach, viewpoint, walk).
+  const priced = Object.values(trip.stops || {}).some(hasPrice);
+  for (const s of dayStops(trip, dayNum)) {
+    let amt = 0;
+    if (hasPrice(s)) amt = Number(s.pricePP) * people;
+    else if (!priced && !s.fbPP && Number(s.score?.cost)) amt = (thb ? COST_TIER_THB[s.score.cost] : COST_TIER_THB[s.score.cost] / 9.35 * perAed) * people;
+    if (amt) { activity += amt; lines.push({ cat: 'activity', label: s.title, amt }); }
+    if (Number(s.fbPP)) { food += Number(s.fbPP) * people; lines.push({ cat: 'food', label: s.title, amt: Number(s.fbPP) * people }); }
+    if (s.lunchIn) lunchIn = true;
+    if (SHOP_STOP.test(s.title)) { const extra = (thb ? 400 : 25 * perAed) * people; shopping += extra; lines.push({ cat: 'shopping', label: s.title, amt: extra }); }
+  }
+  if (lunchIn) food -= (thb ? 250 : 15 * perAed) * people;
+  const transport = Number.isFinite(Number(day.transportEst)) && day.transportEst != null ? Number(day.transportEst) : base.transport * Math.max(1, people / 2) * 1;
+  const est = { food: Math.round(food), shopping: Math.round(shopping), activity: Math.round(activity), transport: Math.round(transport) };
+  const own = day.budget || {};
+  const out = { people, lines, est, custom: {} };
+  for (const c of EST_CATS) {
+    const v = own[c.id];
+    if (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))) { out[c.id] = Number(v); out.custom[c.id] = true; }
+    else out[c.id] = est[c.id];
+  }
+  out.total = out.food + out.shopping + out.activity + out.transport;
+  out.totalAed = out.total / perAed;
+  return out;
+}
+
+/** Hand-set a day's budget per category (trip currency, whole group). Blank clears back to the estimate. */
+export function setDayBudget(trip, dayNum, budget = {}, actor = 'Karan', ts = Date.now()) {
+  const clean = {};
+  for (const c of EST_CATS) {
+    const v = budget[c.id];
+    if (v !== undefined && v !== null && String(v).trim() !== '' && Number.isFinite(Number(v))) clean[c.id] = Math.max(0, Number(v));
+  }
+  return updateDayInfo(trip, dayNum, { budget: Object.keys(clean).length ? clean : null }, actor, ts);
+}
+
+/** Money actually logged per trip day by category (trip currency and AED), prepaid excluded. */
+export function spendByDay(trip) {
+  const out = {};
+  const days = tripDayCount(trip);
+  for (const ex of trip?.expenses || []) {
+    if (ex.prepaid || !ex.date) continue;
+    const d = diffDays(trip.startDate, ex.date) + 1;
+    if (d < 1 || d > days) continue;
+    const v = convertSpend(trip, ex.amount, ex.currency);
+    const cat = ex.category === 'activity' ? 'activity' : ex.category;
+    out[d] = out[d] || { aed: 0, local: 0, byCat: {} };
+    out[d].aed += v.aed;
+    out[d].local += v.aed * (Number(trip?.currencyRates?.perAed) || 1);
+    out[d].byCat[cat] = (out[d].byCat[cat] || 0) + v.aed;
+  }
+  return out;
+}
+
 export function spendEstimate(trip, fromYmd = '') {
   const days = tripDayCount(trip);
-  const out = { activitiesAed: 0, foodAed: 0, transportAed: 0, totalAed: 0, days: 0 };
   const perAed = Number(trip?.currencyRates?.perAed) || 1;
-  const local = (trip?.currency || 'THB') === 'THB';
-  const foodPP = local ? 900 : 60 * perAed; // per person per day, local currency
-  const movePP = local ? 400 : 25 * perAed;
+  const out = { activitiesAed: 0, foodAed: 0, transportAed: 0, shoppingAed: 0, totalAed: 0, days: 0 };
   for (let d = 1; d <= days; d++) {
     if (fromYmd && dayYmd(trip, d) < fromYmd) continue;
-    const people = trip.soloFromDay && d >= trip.soloFromDay ? 1 : (trip.travelers || ['a', 'b']).length;
+    const e = dayEstimate(trip, d);
     out.days++;
-    for (const s of dayStops(trip, d)) {
-      if (s.done) continue;
-      const tier = Number(s.score?.cost) || 0;
-      if (tier) out.activitiesAed += ((local ? COST_TIER_THB[tier] : COST_TIER_THB[tier] / 9.35 * perAed) * people) / perAed;
-    }
-    out.foodAed += (foodPP * people) / perAed;
-    out.transportAed += (movePP * people) / perAed;
+    out.activitiesAed += e.activity / perAed;
+    out.foodAed += e.food / perAed;
+    out.transportAed += e.transport / perAed;
+    out.shoppingAed += e.shopping / perAed;
   }
-  out.totalAed = out.activitiesAed + out.foodAed + out.transportAed;
+  out.totalAed = out.activitiesAed + out.foodAed + out.transportAed + out.shoppingAed;
   return out;
+}
+
+// ---------------------------------------------------------------- travel time between stops
+const ZONE_MIN = {
+  'aonang|railay': 15, 'aonang|north': 35, 'aonang|town': 30, 'aonang|inland': 75, 'aonang|phiphi': 90, 'aonang|islands': 25,
+  'north|railay': 45, 'north|town': 30, 'north|inland': 60, 'north|islands': 40, 'north|phiphi': 110,
+  'railay|town': 45, 'railay|islands': 20, 'railay|phiphi': 90, 'town|inland': 60, 'town|islands': 45, 'town|phiphi': 90,
+  'inland|islands': 90, 'inland|phiphi': 150, 'islands|phiphi': 60
+};
+const ZONE_HOW = { railay: 'longtail', phiphi: 'ferry', islands: 'boat' };
+/** Rough door-to-door minutes between two zones (null when the same or unknown). */
+export function zoneTravel(a, b) {
+  if (!a || !b || a === b) return null;
+  const min = ZONE_MIN[[a, b].sort().join('|')];
+  if (!min) return null;
+  const how = ZONE_HOW[a] || ZONE_HOW[b] || 'taxi';
+  return { min, how };
+}
+/** For each stop in a day, the travel from the previous stop and a "leave by" when the stop has a clock time. */
+export function dayLegs(trip, dayNum) {
+  const stops = dayStops(trip, dayNum);
+  const out = {};
+  for (let i = 1; i < stops.length; i++) {
+    const leg = zoneTravel(stops[i - 1].zone, stops[i].zone);
+    if (!leg) continue;
+    const m = String(stops[i].time || '').match(/^(\d{1,2}):(\d{2})$/);
+    let leaveBy = '';
+    if (m) {
+      const t = Number(m[1]) * 60 + Number(m[2]) - leg.min - 10;
+      if (t > 0) leaveBy = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+    }
+    out[stops[i].id] = { ...leg, leaveBy };
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- sunrise / sunset (NOAA, offline)
+function tzOffsetMin(tz, ymdStr) {
+  try {
+    const d = new Date(`${ymdStr}T12:00:00Z`);
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'longOffset' }).formatToParts(d);
+    const m = (parts.find((p) => p.type === 'timeZoneName')?.value || '').match(/([+-])(\d{2}):?(\d{2})?/);
+    return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] || 0)) : 0;
+  } catch { return 0; }
+}
+/** Local sunrise and sunset ("06:41") for a date at a place; null near the poles. */
+export function sunTimes(lat, lon, ymdStr, tz = 'UTC') {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !ymdStr) return null;
+  const [y, mo, d] = ymdStr.split('-').map(Number);
+  const N = Math.floor((Date.UTC(y, mo - 1, d) - Date.UTC(y, 0, 0)) / 86400000);
+  const rad = Math.PI / 180;
+  const g = (2 * Math.PI / 365) * (N - 1);
+  const eqt = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+  const decl = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  const cosH = (Math.cos(90.833 * rad) / (Math.cos(lat * rad) * Math.cos(decl))) - Math.tan(lat * rad) * Math.tan(decl);
+  if (cosH > 1 || cosH < -1) return null;
+  const ha = Math.acos(cosH) / rad;
+  const off = tzOffsetMin(tz, ymdStr);
+  const fmt = (min) => { const t = ((Math.round(min) % 1440) + 1440) % 1440; return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
+  return { sunrise: fmt(720 - 4 * (lon + ha) - eqt + off), sunset: fmt(720 - 4 * (lon - ha) - eqt + off) };
 }
 
 /** Pastes a list (Google Keep note, WhatsApp, anything) into separate lines: strips bullets and checkboxes. */
@@ -1412,6 +1587,12 @@ export function createWorkspace(seedTrips = []) {
 }
 
 const untouched = (x) => !x?.updatedBy || x.updatedBy === 'seed';
+/** True when no one has edited anything in the trip by hand (every item still from the seed). */
+export function tripUntouched(trip) {
+  if (!untouched(trip)) return false;
+  const lists = [Object.values(trip.stops || {}), Object.values(trip.days || {}), trip.bookings, trip.todos, trip.packingExtras, trip.places, trip.expenses];
+  return lists.every((l) => (l || []).every(untouched));
+}
 
 /**
  * Brings a stored seed trip up to a newer seed plan (server side, once per seedVersion).
@@ -1473,9 +1654,17 @@ export function refreshSeedTrip(stored, fresh, ts = Date.now()) {
 }
 
 /** Refreshes every stored seed trip whose seedVersion is behind the code. Returns { ws, changed }. */
-export function upgradeSeedTrips(ws, seedTrips = [], ts = Date.now()) {
+export function upgradeSeedTrips(ws, seedTrips = [], ts = Date.now(), retiredIds = []) {
   let changed = false;
   const next = structuredClone(ws);
+  // Retired trip ideas: drop the stored copy once, only if it is still an idea nobody touched.
+  for (const id of retiredIds) {
+    const cur = next.trips?.[id];
+    if (!cur || !cur.tentative || !tripUntouched(cur)) continue;
+    delete next.trips[id];
+    next.deletedTripIds = Array.from(new Set([...(next.deletedTripIds || []), id]));
+    changed = true;
+  }
   for (const seed of seedTrips) {
     if ((next.deletedTripIds || []).includes(seed.id)) continue;
     const cur = next.trips?.[seed.id];
@@ -1486,7 +1675,16 @@ export function upgradeSeedTrips(ws, seedTrips = [], ts = Date.now()) {
       continue;
     }
     if ((seed.seedVersion || 0) > (cur.seedVersion || 0)) {
-      next.trips[seed.id] = refreshSeedTrip(cur, seed, ts);
+      const out = refreshSeedTrip(cur, seed, ts);
+      // A trip idea (still tentative) follows its refined draft: new name, dates and notes too.
+      if (cur.tentative && seed.tentative) {
+        for (const k of ['name', 'destination', 'mapArea', 'flag', 'timezone', 'currency', 'startDate', 'endDate', 'draft', 'travelers', 'heatBreak']) {
+          if (seed[k] === undefined) continue;
+          out[k] = structuredClone(seed[k]);
+          out.metaUpdatedAt = { ...(out.metaUpdatedAt || {}), [k]: ts };
+        }
+      }
+      next.trips[seed.id] = out;
       changed = true;
     }
   }
@@ -1594,24 +1792,35 @@ export function deleteTrip(ws, tripId) {
 }
 
 /** Short fingerprint of everything that can change; equal digests mean nothing to send. */
+const tripDigestCache = new WeakMap();
+function tripDigestParts(tid, t) {
+  const hit = tripDigestCache.get(t);
+  if (hit && hit.tid === tid) return hit.parts;
+  const parts = [];
+  parts.push(`${tid}:${t.updatedAt || 0}`);
+  for (const [k, v] of Object.entries(t.metaUpdatedAt || {})) parts.push(`m${tid}${k}:${v}`);
+  for (const s of Object.values(t.stops || {})) parts.push(`s${s.id}:${s.updatedAt || 0}`);
+  for (const [k, d] of Object.entries(t.days || {})) parts.push(`d${tid}${k}:${d?.updatedAt || 0}`);
+  for (const key of ['bookings', 'todos', 'packingExtras', 'expenses', 'places']) for (const x of t[key] || []) parts.push(`${key[0]}${key[1]}${x.id}:${x.updatedAt || 0}`);
+  parts.push(`x${(t.deletedStopIds || []).length}.${(t.deletedTodoIds || []).length}.${(t.deletedPackingExtraIds || []).length}.${(t.deletedBookingIds || []).length}.${(t.deletedExpenseIds || []).length}.${(t.deletedPlaceIds || []).length}`);
+  // Trips are replaced (never edited in place) on every change, so the object is a safe cache key.
+  const h = `${tid}#${djb2(parts.sort().join('|'))}`;
+  tripDigestCache.set(t, { tid, parts: h });
+  return h;
+}
+function djb2(str) {
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
 export function workspaceDigest(ws) {
   const parts = [];
-  for (const [tid, t] of Object.entries(ws?.trips || {}).sort(([x], [y]) => x.localeCompare(y))) {
-    parts.push(`${tid}:${t.updatedAt || 0}`);
-    for (const [k, v] of Object.entries(t.metaUpdatedAt || {})) parts.push(`m${tid}${k}:${v}`);
-    for (const s of Object.values(t.stops || {})) parts.push(`s${s.id}:${s.updatedAt || 0}`);
-    for (const [k, d] of Object.entries(t.days || {})) parts.push(`d${tid}${k}:${d?.updatedAt || 0}`);
-    for (const key of ['bookings', 'todos', 'packingExtras', 'expenses', 'places']) for (const x of t[key] || []) parts.push(`${key[0]}${key[1]}${x.id}:${x.updatedAt || 0}`);
-    parts.push(`x${(t.deletedStopIds || []).length}.${(t.deletedTodoIds || []).length}.${(t.deletedPackingExtraIds || []).length}.${(t.deletedBookingIds || []).length}.${(t.deletedExpenseIds || []).length}.${(t.deletedPlaceIds || []).length}`);
-  }
+  for (const [tid, t] of Object.entries(ws?.trips || {})) parts.push(tripDigestParts(tid, t));
   for (const c of ws?.corePackingList || []) parts.push(`c${c.id}:${c.updatedAt || 0}`);
   parts.push(`p${ws?.preferences?.updatedAt || 0}`);
   parts.push(`X${(ws?.deletedTripIds || []).length}.${(ws?.deletedCorePackingIds || []).length}`);
-  parts.sort();
-  let h = 5381;
-  const str = parts.join('|');
-  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
-  return h.toString(36);
+  return djb2(parts.sort().join('|'));
 }
 
 // ---------------------------------------------------------------- legacy (v3) seed conversion

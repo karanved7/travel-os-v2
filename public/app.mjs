@@ -132,15 +132,21 @@ const icon = {
 };
 
 // ------------------------------------------------------------------ commits & sync
+// Trips changed since the last good sync: a push sends only these (plus the small shared lists),
+// so the upload stays small however many trips there are. Empty set + dirty = send everything.
+const dirtyTrips = new Set();
+let dirtyAll = false;
 function commitTrip(next, msg) {
   if (!next || next === trip()) return;
   ws.trips[next.id] = next;
+  dirtyTrips.add(next.id);
   markDirty();
   if (msg) toast(msg);
 }
 function commitWs(next, msg) {
   if (!next || next === ws) return;
   ws = next;
+  dirtyAll = true;
   markDirty();
   if (msg) toast(msg);
 }
@@ -167,9 +173,16 @@ function adoptRemote(remote, remoteRev) {
   rev = remoteRev || rev;
   ui.lastSyncAt = Date.now();
   localStorage.setItem(LS.synced, String(ui.lastSyncAt));
-  if (needsPush && !dirtyGen) dirtyGen = 1;
+  if (needsPush) { dirtyAll = true; if (!dirtyGen) dirtyGen = 1; }
   save();
   return needsPush;
+}
+
+function pushPayload() {
+  if (dirtyAll || !dirtyTrips.size) return ws;
+  const trips = {};
+  for (const id of dirtyTrips) if (ws.trips[id]) trips[id] = ws.trips[id];
+  return { ...ws, trips };
 }
 
 async function push() {
@@ -184,13 +197,13 @@ async function push() {
       method: 'POST',
       cache: 'no-store',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ workspace: ws })
+      body: JSON.stringify({ workspace: pushPayload() })
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || 'sync failed');
     const stillNeeds = adoptRemote(data.workspace, data.revision);
-    if (dirtyGen === sentGen && !stillNeeds) dirtyGen = 0;
+    if (dirtyGen === sentGen && !stillNeeds) { dirtyGen = 0; dirtyTrips.clear(); dirtyAll = false; }
     save();
     ui.sync = 'ok';
     if (ui.remoteChanged) softRender();
@@ -477,6 +490,7 @@ function renderBrief(t, d) {
       <div class="brief-head"><span class="brief-title">Tomorrow · ${esc(b.label)}</span><span class="muted small">${b.count} stop${b.count === 1 ? '' : 's'}</span></div>
       <div class="brief-line">⏰ <span><b>${esc(first.trim())}</b></span></div>
       ${b.cash.length ? `<div class="brief-line">💵 <span>${b.cash.map((c) => esc(c.cash)).join(' · ')}</span></div>` : ''}
+      ${E.dayStops(t, d).flatMap((s) => (s.intel || []).filter((x) => x.key)).slice(0, 2).map((x) => `<div class="brief-line">💡 <span>${esc(x.tip)}</span></div>`).join('')}
       ${b.deadlines.map((x) => `<div class="brief-line">⚠️ <span>${esc(x.text)} <span class="muted">(${esc(fmtDeadline(x.at))})</span></span></div>`).join('')}
     </div>`;
 }
@@ -492,9 +506,14 @@ function renderDay(t, d, status, prevBase, now, wx = {}, tips = []) {
   const pill = status === 'today' ? '<span class="pill pill-accent">Today</span>'
     : E.dayYmd(t, d) === E.addDays(now, 1) ? '<span class="pill pill-soft">Tomorrow</span>' : '';
   const heat = E.heatBreakIndex(t, stops);
-  const rows = stops.map((s, i) => (i === heat ? '<div class="divider">☀️ Midday heat break</div>' : '') + renderStop(t, s)).join('');
-  const sub = (showBase || notes.length)
-    ? `<div class="day-sub">${showBase ? `<span>${base.includes('→') ? '🧳' : '🛏'} ${esc(base)}</span>` : ''}${notes.map((x) => `<span class="pill">${esc(x)}</span>`).join('')}</div>` : '';
+  const legs = E.dayLegs(t, d);
+  const sun = t.geo ? E.sunTimes(t.geo.lat, t.geo.lon, E.dayYmd(t, d), t.timezone) : null;
+  const rows = stops.map((s, i) => (i === heat ? '<div class="divider">☀️ Midday heat break</div>' : '') + legHtml(legs[s.id]) + renderStop(t, s, sun)).join('');
+  const est = E.dayEstimate(t, d);
+  const sym = t.currencyRates?.symbol || '';
+  const estPill = `<button class="pill pill-btn" data-act="day-budget" data-day="${d}" title="Estimated spend this day">≈ ${sym}${fmtNum(est.total)}</button>`;
+  const sunPill = sun && stops.some((s) => /sunrise|sunset/i.test(`${s.title} ${s.time} ${s.when}`)) ? `<span class="pill">🌅 ${sun.sunrise} · 🌇 ${sun.sunset}</span>` : '';
+  const sub = `<div class="day-sub">${showBase ? `<span>${base.includes('→') ? '🧳' : '🛏'} ${esc(base)}</span>` : ''}${notes.map((x) => `<span class="pill">${esc(x)}</span>`).join('')}${sunPill}${estPill}</div>`;
   return `
     <article class="card day ${status === 'today' ? 'is-today' : ''}" data-zone="day" data-day="${d}">
       <div class="day-head">
@@ -531,7 +550,7 @@ function renderEat(t) {
 function swapHtml(t, s) {
   if (s.day == null || s.done || s.noMap) return '';
   const mine = E.fitScore(s.score) ?? 0;
-  const better = E.poolStops(t).filter((x) => (E.fitScore(x.score) ?? 0) > mine + 0.3).sort((a, b) => E.fitScore(b.score) - E.fitScore(a.score)).slice(0, 3);
+  const better = E.poolStops(t).filter((x) => !x.notWanted && !x.droppedByUser && (E.fitScore(x.score) ?? 0) > mine + 0.3).sort((a, b) => E.fitScore(b.score) - E.fitScore(a.score)).slice(0, 3);
   if (!better.length) return '';
   return `<div class="field"><label>Better-scoring ideas</label><div class="card" style="box-shadow:none;border:1px solid var(--line)">${better.map((x) => `<div class="contact"><span class="grow">${scoreChip(x.score)} ${esc(x.title)}</span><button class="btn btn-sm" data-act="swap-idea" data-id="${esc(s.id)}" data-other="${esc(x.id)}">Swap</button></div>`).join('')}</div></div>`;
 }
@@ -563,12 +582,12 @@ function placeSheet(id) {
 
 function renderDayFood(t, d) {
   const f = E.dayFood(t, d);
-  if (!f.eat.length && !f.bar && !f.dish) return '';
+  if (!f.eat.length && !f.bar && !f.dishes.length) return '';
   const short = (n) => esc(String(n).split(' (')[0].split(' & ')[0]);
   const chips = [
     ...f.eat.map((p) => `<button class="food-chip" data-act="place" data-id="${esc(p.id)}">🥗 ${short(p.name)}</button>`),
     ...(f.bar ? [`<button class="food-chip" data-act="place" data-id="${esc(f.bar.id)}">🍹 ${short(f.bar.name)}</button>`] : []),
-    ...(f.dish ? [`<button class="food-chip dish" data-act="dish" data-i="${(t.mustTry || []).indexOf(f.dish)}">⭐ Try: ${esc(f.dish.dish)}</button>`] : [])
+    ...f.dishes.map((x) => `<button class="food-chip dish" data-act="dish" data-i="${(t.mustTry || []).indexOf(x)}">⭐ ${esc(x.dish)}</button>`)
   ];
   return `<div class="nearby food-row"><span class="muted small">Eat</span>${chips.join('')}</div>`;
 }
@@ -593,8 +612,16 @@ function renderAddRow(d) {
   return `<button class="add-link" data-act="add-stop" data-day="${key}">+ Add ${d == null ? 'idea' : 'stop'}</button>`;
 }
 
-function renderStop(t, s) {
-  const when = s.time || (s.when ? E.WHEN_LABEL[s.when] : '');
+function legHtml(leg) {
+  if (!leg) return '';
+  const icon = { longtail: '🛶', ferry: '⛴️', boat: '🚤', taxi: '🚕' }[leg.how] || '🚕';
+  return `<div class="leg">${icon} ~${leg.min} min ${esc(leg.how)}${leg.leaveBy ? ` · leave by <b>${leg.leaveBy}</b>` : ''}</div>`;
+}
+
+function renderStop(t, s, sun = null) {
+  let when = s.time || (s.when ? E.WHEN_LABEL[s.when] : '');
+  if (sun && /^sunset$/i.test(when)) when = `Sunset ${sun.sunset}`;
+  else if (sun && /^sunrise$/i.test(when)) when = `Sunrise ${sun.sunrise}`;
   const bits = [];
   const chip = scoreChip(s.score);
   if (chip) bits.push(chip);
@@ -602,6 +629,7 @@ function renderStop(t, s) {
   if (s.cash) bits.push(`<span>💵 ${esc(s.cash.length > 22 ? `${s.cash.slice(0, 21)}…` : s.cash)}</span>`);
   if (s.veg) bits.push('<span>🥗</span>');
   if (s.note) bits.push('<span>ⓘ</span>');
+  if (s.intel?.length) bits.push('<span title="Traveller tips">💡</span>');
   return `
     <div class="stop ${s.done ? 'is-done' : ''}" data-stop="${esc(s.id)}">
       <button class="check" data-act="toggle-stop" data-id="${esc(s.id)}" aria-label="${s.done ? 'Mark not done' : 'Mark done'}">${icon.check}</button>
@@ -758,6 +786,52 @@ function money(amount, currency, t = trip()) {
 }
 const catOf = (id) => E.SPEND_CATEGORIES.find((c) => c.id === id) || E.SPEND_CATEGORIES.at(-1);
 
+function settleLine(t, sum) {
+  const people = t.travelers || [];
+  if (people.length !== 2) return '';
+  const [a, b] = people;
+  const half = sum.aed / 2;
+  const diff = (sum.byPayer[a] || 0) - half;
+  if (Math.abs(diff) < 1) return '<div class="muted small" style="margin-top:4px">Even split: all square.</div>';
+  const [from, to] = diff > 0 ? [b, a] : [a, b];
+  return `<div class="small" style="margin-top:4px">To split 50/50: <b>${esc(from)} → ${esc(to)} AED ${fmtNum(Math.abs(diff))}</b></div>`;
+}
+
+function renderDayBudgets(t, td) {
+  const n = E.tripDayCount(t);
+  if (!n) return '';
+  const spent = E.spendByDay(t);
+  const sym = t.currencyRates?.symbol || '';
+  const k = (v) => (v >= 10000 ? `${fmtNum(v / 1000, 1)}k` : fmtNum(v));
+  let rows = '';
+  let estTotal = 0;
+  for (let d = 1; d <= n; d++) {
+    const e = E.dayEstimate(t, d);
+    estTotal += e.totalAed;
+    const sp = spent[d];
+    const past = E.dayYmd(t, d) < td;
+    const own = Object.keys(e.custom).length;
+    rows += `<button class="list-btn day-budget ${past ? 'is-past' : ''}" data-act="day-budget" data-day="${d}">
+      <span class="grow"><div><b>${esc(E.dayLabel(t, d))}</b>${own ? ' <span class="muted small">✎</span>' : ''}</div>
+      <div class="sub">🍜 ${sym}${k(e.food)} · 🤿 ${sym}${k(e.activity)} · 🛍️ ${sym}${k(e.shopping)} · 🛺 ${sym}${k(e.transport)}</div></span>
+      <span class="amt"><b>${sym}${fmtNum(e.total)}</b><span class="sub">${sp ? `spent AED ${fmtNum(sp.aed)}` : `≈ AED ${fmtNum(e.totalAed)}`}</span></span></button>`;
+  }
+  return `<div class="section-label">Day by day<span class="muted small" style="text-transform:none;letter-spacing:0">≈ AED ${fmtNum(estTotal)} on the ground</span></div>
+    <div class="card"><details class="zone" ${prefs.openBudget !== false ? 'open' : ''} data-remember="openBudget"><summary><span class="small">Estimate per day: food & drink, activities, shopping, transport. Tap a day to set your own.</span><span class="muted small">▾</span></summary>${rows}</details></div>`;
+}
+
+function dayBudgetSheet(d) {
+  const t = trip();
+  const e = E.dayEstimate(t, d);
+  const sym = t.currencyRates?.symbol || '';
+  const own = t.days?.[d]?.budget || {};
+  openSheet(`<h2>${esc(E.dayLabel(t, d))} · budget</h2>
+    <p class="muted small" style="margin-top:-6px">For ${e.people === 1 ? 'one person' : `${e.people} people`}, in ${esc(t.currency || 'AED')}. Leave a box empty to use the estimate.</p>
+    ${E.EST_CATS.map((c) => `<div class="field"><label>${c.icon} ${esc(c.label)} <span class="muted small">estimate ${sym}${fmtNum(e.est[c.id])}</span></label><input type="number" inputmode="decimal" data-bud="${c.id}" value="${own[c.id] ?? ''}" placeholder="${e.est[c.id]}" /></div>`).join('')}
+    ${e.lines.length ? `<div class="muted small" style="margin:4px 0 10px">${e.lines.map((l) => `${esc(l.label.split(':')[0])} ${sym}${fmtNum(l.amt)}`).join(' · ')}</div>` : ''}
+    <div class="actions"><button class="btn btn-primary" data-act="day-budget-save" data-day="${d}">Save</button>${Object.keys(own).length ? `<button class="btn" data-act="day-budget-reset" data-day="${d}">Use estimate</button>` : ''}</div>`, 'budget');
+}
+
 function renderSpend(t) {
   const td = today(t).ymd;
   const sum = E.spendSummary(t, td);
@@ -769,7 +843,7 @@ function renderSpend(t) {
       if (!est.days) return '';
       const total = sum.aed + est.totalAed;
       return `<div class="estimate"><div class="estimate-row"><span>Still to spend (estimate)</span><b>≈ AED ${fmtNum(est.totalAed, 0)}</b></div>
-        <div class="muted small">Activities ${fmtNum(est.activitiesAed)} · food ${fmtNum(est.foodAed)} · local transport ${fmtNum(est.transportAed)}, for ${est.days} day${est.days === 1 ? '' : 's'} left</div>
+        <div class="muted small">Food & drink ${fmtNum(est.foodAed)} · activities ${fmtNum(est.activitiesAed)} · shopping ${fmtNum(est.shoppingAed)} · transport ${fmtNum(est.transportAed)}, for ${est.days} day${est.days === 1 ? '' : 's'} left</div>
         <div class="estimate-row" style="margin-top:4px"><span>Whole trip</span><b>≈ AED ${fmtNum(total)}</b></div></div>`;
     })()}
     ${sum.budgetAed ? `<div class="budget"><div class="budget-bar"><i style="width:${Math.min(100, (sum.aed / sum.budgetAed) * 100).toFixed(1)}%;${sum.aed > sum.budgetAed ? 'background:var(--danger)' : ''}"></i></div>
@@ -781,11 +855,12 @@ function renderSpend(t) {
     </form>
     <div class="muted small">In ${esc(cur)} unless you type AED or ₹. Paid by ${esc(who())}.</div>
   </div>`;
+  html += renderDayBudgets(t, td);
   if (sum.count) {
     const cats = Object.entries(sum.byCategory).sort((a, b) => b[1] - a[1]);
     const top = cats[0]?.[1] || 1;
     html += `<div class="section-label">Where it went</div><div class="card card-pad">${cats.map(([id, v]) => `<div class="cat-row"><span>${catOf(id).icon}</span><span class="cat-name">${esc(catOf(id).label)}</span><span class="cat-bar"><i style="width:${((v / top) * 100).toFixed(1)}%"></i></span><b>AED ${fmtNum(v)}</b></div>`).join('')}
-      ${Object.keys(sum.byPayer).length > 1 ? `<div class="muted small" style="margin-top:8px">${Object.entries(sum.byPayer).map(([n, v]) => `${esc(n)} paid AED ${fmtNum(v)}`).join(' · ')}</div>` : ''}</div>`;
+      ${Object.keys(sum.byPayer).length > 1 ? `<div class="muted small" style="margin-top:8px">${Object.entries(sum.byPayer).map(([n, v]) => `${esc(n)} paid AED ${fmtNum(v)}`).join(' · ')}</div>` : ''}${settleLine(t, sum)}</div>`;
     if (sum.prepaid.length) {
       html += `<div class="section-label">Booked ahead<span class="muted small" style="text-transform:none;letter-spacing:0">AED ${fmtNum(sum.prepaidAed)}</span></div><div class="card"><details class="zone"><summary><span class="small">${sum.prepaid.length} flights and stays</span><span class="muted small">Show ▾</span></summary>
         ${sum.prepaid.map((x) => `<button class="list-btn" data-act="spend-edit" data-id="${esc(x.id)}"><span>${catOf(x.category).icon}</span><span class="grow"><div><b>${esc(x.note || catOf(x.category).label)}</b></div></span><span class="amt"><b>${esc(money(x.amount, x.currency, t))}</b>${x.currency !== 'AED' ? `<span class="sub">AED ${fmtNum(E.convertSpend(t, x.amount, x.currency).aed, 0)}</span>` : ''}</span></button>`).join('')}
@@ -954,6 +1029,8 @@ function stopSheet(id) {
     <input class="sheet-title-input" data-sf="title" value="${esc(s.title)}" aria-label="Title" />
     ${s.score ? `<div class="sheet-score">${scoreChip(s.score)}${scoreBreakdown(s.score)}</div>` : ''}
     ${vegPlace?.dishes ? `<div class="dish-box">🥗 <b>${esc(vegPlace.name)}</b><div class="small">${esc(vegPlace.dishes)}</div></div>` : ''}
+    ${s.intel?.length ? `<div class="intel"><div class="intel-head">💡 Travellers say</div>${s.intel.map((x) => `<div class="intel-tip">${esc(x.tip)}${x.src ? ` <a href="${esc(x.src)}" target="_blank" rel="noopener">source</a>` : ''}</div>`).join('')}</div>` : ''}
+    ${Number.isFinite(Number(s.pricePP)) && s.pricePP != null ? `<p class="muted small">Budget: about ${esc(t.currencyRates?.symbol || '')}${fmtNum(s.pricePP)} per person${s.lunchIn ? ', lunch included' : ''}.</p>` : ''}
     <div class="field"><label>When</label><div class="chips">${E.WHEN_ORDER.map((w) => `<button class="chip ${s.when === w ? 'is-on' : ''}" data-act="stop-when" data-id="${esc(id)}" data-when="${w}">${E.WHEN_LABEL[w]}</button>`).join('')}</div></div>
     <div class="field-row">
       <div class="field"><label>Time</label><input type="time" data-sf="time" value="${esc(s.time || '')}" /></div>
@@ -1256,6 +1333,15 @@ document.addEventListener('click', (ev) => {
       commitTrip(next, `Added to ${E.dayLabel(t, day)}`);
       break;
     }
+    case 'day-budget': dayBudgetSheet(Number(el.dataset.day)); break;
+    case 'day-budget-save': {
+      const b = {};
+      document.querySelectorAll('#sheet-body [data-bud]').forEach((i) => { b[i.dataset.bud] = i.value; });
+      closeSheet();
+      commitTrip(E.setDayBudget(t, Number(el.dataset.day), b, who()), 'Day budget saved');
+      break;
+    }
+    case 'day-budget-reset': closeSheet(); commitTrip(E.setDayBudget(t, Number(el.dataset.day), {}, who()), 'Back to the estimate'); break;
     case 'risk': {
       if (el.dataset.booking) { prefs.tab = 'stays'; savePrefs(); render(); bookingSheet(el.dataset.booking); break; }
       if (el.dataset.kind === 'overdue') { prefs.tab = 'pack'; prefs.packSeg = 'todo'; savePrefs(); window.scrollTo(0, 0); render(); break; }
@@ -1849,4 +1935,5 @@ render();
 startSync();
 loadWeather();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadWeather(); });
+document.addEventListener('toggle', (e) => { const k = e.target?.dataset?.remember; if (k) { prefs[k] = e.target.open; savePrefs(); } }, true);
 loadDrafts();
