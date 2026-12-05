@@ -269,6 +269,13 @@ export function upgradeWorkspaceSchema(ws, seedTrips = []) {
     }
   }
 
+  // Normalize destination extras so seeded { done } and toggled { packed } agree
+  for (const trip of Object.values(next.trips)) {
+    if (trip && Array.isArray(trip.packingExtras)) {
+      trip.packingExtras = normalizePackingExtras(trip.packingExtras);
+    }
+  }
+
   if (!next.activeTripId || !next.trips[next.activeTripId]) {
     next.activeTripId = seeds[0]?.id || Object.keys(next.trips)[0] || 'krabi-2026';
   }
@@ -1427,12 +1434,29 @@ export function resetCorePackingTicks(workspace, user = 'karan', ts = Date.now()
   return next;
 }
 
+/** Seeded extras use { done, doneBy }; UI/engine use { packed }. Treat either flag as packed. */
+export function isExtraPacked(item) {
+  if (!item) return false;
+  if (typeof item.packed === 'boolean') return item.packed;
+  return Boolean(item.done);
+}
+
+export function normalizePackingExtras(list) {
+  return (Array.isArray(list) ? list : []).map((item) => {
+    const packed = isExtraPacked(item);
+    return { ...item, packed, done: packed, doneBy: packed ? (item.doneBy || item.updatedBy || null) : null };
+  });
+}
+
 export function toggleTripExtraPacking(trip, itemId, user = 'karan', ts = Date.now()) {
   const next = structuredClone(trip);
   next.packingExtras = Array.isArray(next.packingExtras) ? next.packingExtras : [];
   const item = next.packingExtras.find((x) => x.id === itemId);
   if (!item) return trip;
-  item.packed = !item.packed;
+  const nowPacked = !isExtraPacked(item);
+  item.packed = nowPacked;
+  item.done = nowPacked;
+  item.doneBy = nowPacked ? user : null;
   item.updatedAt = ts;
   item.updatedBy = user;
   return next;
@@ -1449,6 +1473,8 @@ export function addTripExtraPacking(trip, { text, note = '' }, user = 'karan', t
     text: cleanText,
     note: String(note || '').trim(),
     packed: false,
+    done: false,
+    doneBy: null,
     updatedAt: ts,
     updatedBy: user
   });

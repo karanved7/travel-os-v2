@@ -17,9 +17,33 @@ import {
   exportTripToCsv,
   normalizeSlotWindow,
   maskWorkspaceForPin,
-  mergeLockedRemoteState
+  mergeLockedRemoteState,
+  upgradeWorkspaceSchema,
+  createDefaultConnectorPermissions,
+  createDefaultConnectedFeed,
+  toggleCorePackingItem,
+  addCorePackingItem,
+  deleteCorePackingItem,
+  resetCorePackingTicks,
+  toggleTripExtraPacking,
+  addTripExtraPacking,
+  toggleTripTodo,
+  addTripTodo,
+  deleteTripTodo,
+  updateSlotInline,
+  getSmartSuggestionsForSlot,
+  applySmartSuggestion,
+  parseBookingConfirmationText,
+  exportTripToIcs,
+  isExtraPacked
 } from '/lib/engine.mjs';
 import { createKrabi2026Trip } from '/data/krabi-2026.mjs';
+import { createBaku2027Trip } from '/data/baku-2027.mjs';
+import { createAntalya2027Trip } from '/data/antalya-2027.mjs';
+
+function getSeedTrips() {
+  return [createKrabi2026Trip(), createBaku2027Trip(), createAntalya2027Trip()];
+}
 
 const STORAGE_KEY = 'travel_os_workspace_v2';
 const PREFS_KEY = 'travel_os_prefs_v2';
@@ -83,10 +107,12 @@ function loadWorkspace() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.trips && Object.keys(parsed.trips).length) return parsed;
+      if (parsed && parsed.trips && Object.keys(parsed.trips).length) {
+        return upgradeWorkspaceSchema(parsed, getSeedTrips());
+      }
     }
   } catch {}
-  return createWorkspaceDefaults(createKrabi2026Trip(), '1224');
+  return upgradeWorkspaceSchema(createWorkspaceDefaults(getSeedTrips(), '1224'), getSeedTrips());
 }
 
 function saveWorkspaceLocal() {
@@ -218,6 +244,7 @@ async function pullRemoteWorkspace() {
     } else {
       workspace = mergeWorkspaceState(data.workspace, hadPending ? workspace : null);
     }
+    workspace = upgradeWorkspaceSchema(workspace, getSeedTrips());
     workspace.revision = data.revision || localRev;
     saveWorkspaceLocal();
     uiState.syncStatus = 'live';
@@ -442,6 +469,19 @@ function renderTopBar() {
       el.classList.add('hidden');
     }
   }
+
+  const openTasks = (trip.todos || []).filter((t) => !t.done).length;
+  for (const id of ['nav-pk-badge', 'bt-pk-badge']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (openTasks > 0) {
+      el.textContent = String(openTasks);
+      el.title = `${openTasks} open action task${openTasks === 1 ? '' : 's'}`;
+      el.classList.remove('hidden');
+    } else {
+      el.classList.add('hidden');
+    }
+  }
   updateSyncPill();
 }
 
@@ -578,6 +618,7 @@ function renderBoardView() {
             <button class="btn btn-sm ${uiState.swapSource && !isSrc ? 'btn-accent' : 'btn-soft'}" data-action="swap-pool" data-slot-id="${esc(s.id)}" type="button">
               ${isSrc ? 'Selected ✓' : uiState.swapSource ? '⇄ Swap Here' : '⇄ Swap Into Trip'}
             </button>
+            <button class="slot-ai-btn" data-action="smart-suggest" data-slot-id="${esc(s.id)}" type="button" title="AI swap ideas &amp; quick edit">✨</button>
             <a class="btn btn-sm btn-ghost" href="${mapsUrl(s.mapsQuery)}" target="_blank" rel="noopener">📍 Map</a>
             ${s.sourceUrl ? `<a class="btn btn-sm btn-ghost" href="${esc(s.sourceUrl)}" target="_blank" rel="noopener">🔗 Guide</a>` : ''}
           </div>
@@ -610,6 +651,7 @@ function renderMatrixDayRow(trip, dayNum) {
           <div class="cell-actions">
             <button class="mini-btn ${s.done ? 'is-checked' : ''}" data-action="toggle-done" data-slot-id="${esc(s.id)}" type="button" aria-label="Toggle done">${s.done ? '✓' : '○'}</button>
             <button class="mini-btn is-swap" data-action="swap-day" data-day="${dayNum}" data-win="${w}" data-slot-id="${esc(s.id)}" type="button" title="Swap this slot">${isTgt ? 'Place' : '⇄'}</button>
+            <button class="slot-ai-btn" data-action="smart-suggest" data-slot-id="${esc(s.id)}" data-day="${dayNum}" data-win="${w}" type="button" title="AI swap ideas &amp; quick edit" aria-label="AI suggestions">✨</button>
           </div>
         </div>
       </div>
@@ -663,6 +705,7 @@ function renderDayCard(trip, dayNum, compactBoardMode = false) {
                 <button class="mini-btn is-swap" data-action="swap-day" data-day="${dayNum}" data-win="${w}" data-slot-id="${esc(s.id)}" type="button">
                   ${uiState.swapSource && !isSrc ? '⇄ Swap Here' : '⇄ Swap'}
                 </button>
+                <button class="slot-ai-btn" data-action="smart-suggest" data-slot-id="${esc(s.id)}" data-day="${dayNum}" data-win="${w}" type="button" title="AI swap ideas &amp; quick edit">✨ AI / Edit</button>
               </div>
             </div>
 
@@ -761,10 +804,16 @@ function renderBookingsView() {
   const actionBookings = (trip.bookings || []).filter((b) => b.status === 'Action Needed');
   const otherBookings = (trip.bookings || []).filter((b) => b.status !== 'Action Needed');
 
-  document.getElementById('bookings-action-section').innerHTML = actionBookings.length
+  const icsBar = `
+    <div class="slot-cta-group" style="margin:0 0 12px; justify-content:flex-end;">
+      <button class="btn btn-sm btn-soft" data-action="export-ics" type="button" title="Download itinerary + bookings as a calendar file">📅 Export .ics</button>
+    </div>
+  `;
+
+  document.getElementById('bookings-action-section').innerHTML = icsBar + (actionBookings.length
     ? `<h2 class="section-title" style="margin-bottom:8px;">⚠️ Action Needed (${actionBookings.length})</h2>
        <div class="booking-grid">${actionBookings.map((b) => renderBookingCard(b)).join('')}</div>`
-    : `<div class="panel-card" style="margin-bottom:14px; background:var(--bg-sage-soft);">✅ All stays &amp; flights confirmed!</div>`;
+    : `<div class="panel-card" style="margin-bottom:14px; background:var(--bg-sage-soft);">✅ All stays &amp; flights confirmed!</div>`);
 
   document.getElementById('bookings-confirmed-section').innerHTML = `
     <h2 class="section-title" style="margin-bottom:8px;">Confirmed &amp; Reference Records (${otherBookings.length})</h2>
@@ -824,9 +873,11 @@ function renderVegAndKitView() {
     }
   }
 
-  const thbRate = Number(prefs.rates.thbPerAed || 9.35);
-  const inrRate = Number(prefs.rates.inrPer100Thb || 248);
-  const sampleThb = 1000;
+  const fx = getTripRateConfig(trip);
+  const localRate = fx.perAed;
+  const inrRate = fx.inrPer100;
+  const sampleLocal = fx.sampleLocal;
+  const localDecimals = localRate < 2 ? 2 : 0;
 
   document.getElementById('veg-kit-container').innerHTML = `
     <!-- Thai Show-to-Chef Card -->
@@ -854,34 +905,34 @@ function renderVegAndKitView() {
     <article class="panel-card">
       <div class="section-head" style="margin-bottom:6px;">
         <div>
-          <h2 class="section-title">💱 Offline ${esc(trip.currency || 'THB')} ↔ AED ↔ INR Converter</h2>
-          <p class="section-sub">Edit rates anytime offline (default: 1 AED = ${thbRate} THB · 100 THB = ${inrRate} INR)</p>
+          <h2 class="section-title">💱 Offline ${esc(fx.currency)} ↔ AED ↔ INR Converter</h2>
+          <p class="section-sub">Edit rates anytime offline (default: 1 AED = ${localRate} ${esc(fx.currency)} · 100 ${esc(fx.currency)} = ${inrRate} INR)</p>
         </div>
       </div>
       <div class="chip-scroll" style="margin-bottom:8px;">
-        ${[100, 300, 400, 650, 1000, 2500].map((v) => `<button class="chip" data-action="conv-preset" data-thb="${v}" type="button">฿${v}</button>`).join('')}
+        ${fx.presets.map((v) => `<button class="chip" data-action="conv-preset" data-thb="${v}" type="button">${esc(fx.symbol)}${v.toLocaleString('en-US')}</button>`).join('')}
       </div>
       <div class="conv-grid">
         <div class="field-group">
-          <label for="conv-thb">THB (฿)</label>
-          <input id="conv-thb" class="input-full mono" type="number" step="any" value="${sampleThb}" />
+          <label for="conv-thb">${esc(fx.currency)} (${esc(fx.symbol)})</label>
+          <input id="conv-thb" class="input-full mono" type="number" step="any" value="${sampleLocal}" />
         </div>
         <div class="field-group">
           <label for="conv-aed">AED (د.إ)</label>
-          <input id="conv-aed" class="input-full mono" type="number" step="any" value="${(sampleThb / thbRate).toFixed(1)}" />
+          <input id="conv-aed" class="input-full mono" type="number" step="any" value="${localRate > 0 ? (sampleLocal / localRate).toFixed(1) : '0.0'}" />
         </div>
         <div class="field-group">
           <label for="conv-inr">INR (₹)</label>
-          <input id="conv-inr" class="input-full mono" type="number" step="any" value="${Math.round((sampleThb / 100) * inrRate)}" />
+          <input id="conv-inr" class="input-full mono" type="number" step="any" value="${Math.round((sampleLocal / 100) * inrRate)}" />
         </div>
       </div>
       <div class="rate-grid">
         <div class="field-group">
-          <label for="rate-thb-aed">Rate: 1 AED → THB</label>
-          <input id="rate-thb-aed" class="input-sm mono" type="number" step="0.05" value="${thbRate}" />
+          <label for="rate-thb-aed">Rate: 1 AED → ${esc(fx.currency)}</label>
+          <input id="rate-thb-aed" class="input-sm mono" type="number" step="${localDecimals ? '0.001' : '0.05'}" value="${localRate}" />
         </div>
         <div class="field-group">
-          <label for="rate-inr-thb">Rate: 100 THB → INR</label>
+          <label for="rate-inr-thb">Rate: 100 ${esc(fx.currency)} → INR</label>
           <input id="rate-inr-thb" class="input-sm mono" type="number" step="1" value="${inrRate}" />
         </div>
       </div>
@@ -1467,7 +1518,7 @@ function bindEvents() {
     }
 
     // Whole-cell tap during Swap Mode in 3-Col Matrix
-    if (uiState.swapSource && !e.target.closest('[data-action="toggle-done"]') && !e.target.closest('[data-action="swap-day"]')) {
+    if (uiState.swapSource && !e.target.closest('[data-action="toggle-done"]') && !e.target.closest('[data-action="swap-day"]') && !e.target.closest('[data-action="smart-suggest"]')) {
       const cell = e.target.closest('.matrix-cell[data-day][data-win]');
       if (cell && cell.dataset.slotId) {
         handleSwapClick({
@@ -1896,20 +1947,8 @@ function bindEvents() {
     if (e.target.id === 'conv-thb') updateCurrencyInputs('thb', Number(e.target.value));
     else if (e.target.id === 'conv-aed') updateCurrencyInputs('aed', Number(e.target.value));
     else if (e.target.id === 'conv-inr') updateCurrencyInputs('inr', Number(e.target.value));
-    else if (e.target.id === 'rate-thb-aed') {
-      const r = Number(e.target.value);
-      if (r > 0) {
-        prefs.rates.thbPerAed = r;
-        savePrefs();
-        updateCurrencyInputs('thb', Number(document.getElementById('conv-thb')?.value || 1000));
-      }
-    } else if (e.target.id === 'rate-inr-thb') {
-      const r = Number(e.target.value);
-      if (r > 0) {
-        prefs.rates.inrPer100Thb = r;
-        savePrefs();
-        updateCurrencyInputs('thb', Number(document.getElementById('conv-thb')?.value || 1000));
-      }
+    else if (e.target.id === 'rate-thb-aed' || e.target.id === 'rate-inr-thb') {
+      // Per-currency rate persistence is handled in bindV2Events()
     } else if (e.target.id === 'ai-new-dest' || e.target.id === 'ai-new-days') {
       if (e.target.id === 'ai-new-dest') prefs.aiNewDest = e.target.value;
       else prefs.aiNewDays = Number(e.target.value || 7);
@@ -2137,7 +2176,7 @@ function renderPackView() {
   const corePct = coreTotal ? Math.round((corePacked / coreTotal) * 100) : 0;
 
   const extras = Array.isArray(trip.packingExtras) ? trip.packingExtras : [];
-  const extrasPacked = extras.filter((i) => i.packed).length;
+  const extrasPacked = extras.filter((i) => isExtraPacked(i)).length;
 
   const todos = Array.isArray(trip.todos) ? trip.todos : [];
   const sortedTodos = [...todos].sort((a, b) => {
@@ -2266,11 +2305,11 @@ function renderPackView() {
       <p class="section-sub" style="margin-bottom:8px;">Destination-only items layered cleanly on top of your universal core</p>
       <div class="pack-list">
         ${extras.length ? extras.map((ex) => `
-          <div class="pack-row ${ex.packed ? 'is-packed' : ''}">
-            <button class="pack-check-btn" data-action="toggle-extra-pack" data-id="${esc(ex.id)}" type="button" aria-label="Toggle extra item">${ex.packed ? '✓' : ''}</button>
+          <div class="pack-row ${isExtraPacked(ex) ? 'is-packed' : ''}">
+            <button class="pack-check-btn" data-action="toggle-extra-pack" data-id="${esc(ex.id)}" type="button" aria-label="Toggle extra item">${isExtraPacked(ex) ? '✓' : ''}</button>
             <div class="pack-body" data-action="toggle-extra-pack" data-id="${esc(ex.id)}">
               <div class="pack-text">${esc(ex.text)}</div>
-              ${ex.packed && ex.updatedBy ? `<div class="pack-meta">Packed by ${esc(ex.updatedBy)}</div>` : ''}
+              ${isExtraPacked(ex) && (ex.doneBy || ex.updatedBy) ? `<div class="pack-meta">Packed by ${esc(ex.doneBy || ex.updatedBy)}</div>` : ''}
             </div>
           </div>
         `).join('') : `<div style="font-size:12.5px; color:var(--text-muted);">No destination extras added yet.</div>`}
@@ -2547,7 +2586,7 @@ function bindV2Events() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
       renderAll();
       if (document.getElementById('view-veg').classList.contains('is-active')) {
-        updateCurrencyFrom('thb', getTripRateConfig(getActiveTrip()).sampleLocal, true);
+        updateCurrencyInputs('thb', getTripRateConfig(getActiveTrip()).sampleLocal, true);
       }
       return;
     }
@@ -2699,7 +2738,7 @@ function bindV2Events() {
       }
       savePrefs();
       const curLocal = Number(document.getElementById('conv-thb')?.value || getTripRateConfig(trip).sampleLocal);
-      updateCurrencyFrom('thb', curLocal, true);
+      updateCurrencyInputs('thb', curLocal, true);
     }
   });
 

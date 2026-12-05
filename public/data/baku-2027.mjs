@@ -569,10 +569,10 @@ export function createBaku2027Trip() {
       { id: 'baku-td-5', text: 'Install Bolt taxi app + carry ~100 AZN cash for Gobustan Lada & Yashil Bazar', tag: 'Prep', owner: 'Both', done: false, doneBy: null, updatedAt: ts }
     ],
     packingExtras: [
-      { id: 'baku-pk-1', text: 'Windproof coat / trench & light thermal layer (March Caspian breeze 6–13°C)', done: false, doneBy: null, updatedAt: ts },
-      { id: 'baku-pk-2', text: 'Lip balm, moisturizer & sunglasses', done: false, doneBy: null, updatedAt: ts },
-      { id: 'baku-pk-3', text: 'Comfortable closed walking shoes for Gobustan mud craters & Old City cobblestones', done: false, doneBy: null, updatedAt: ts },
-      { id: 'baku-pk-4', text: 'Smart-casual outfit for Chinar / Sky Grill dinner & Highland Park photos', done: false, doneBy: null, updatedAt: ts }
+      { id: 'baku-pk-1', text: 'Windproof coat / trench & light thermal layer (March Caspian breeze 6–13°C)', packed: false, done: false, doneBy: null, updatedAt: ts },
+      { id: 'baku-pk-2', text: 'Lip balm, moisturizer & sunglasses', packed: false, done: false, doneBy: null, updatedAt: ts },
+      { id: 'baku-pk-3', text: 'Comfortable closed walking shoes for Gobustan mud craters & Old City cobblestones', packed: false, done: false, doneBy: null, updatedAt: ts },
+      { id: 'baku-pk-4', text: 'Smart-casual outfit for Chinar / Sky Grill dinner & Highland Park photos', packed: false, done: false, doneBy: null, updatedAt: ts }
     ],
     vegZones: [
       {

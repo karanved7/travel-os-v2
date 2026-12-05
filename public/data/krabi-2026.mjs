@@ -1699,11 +1699,11 @@ export function createKrabi2026Trip() {
     }
   ],
   "packingExtras": [
-    { "id": "kr-pk-1", "text": "10L waterproof dry bag (essential for longtail boats, Hong Lagoon & plankton swim)", "done": false, "doneBy": null, "updatedAt": 1796385600000 },
-    { "id": "kr-pk-2", "text": "Reef-safe SPF 50+ sunscreen & polarized sunglasses", "done": false, "doneBy": null, "updatedAt": 1796385600000 },
-    { "id": "kr-pk-3", "text": "Water shoes / reef sandals (Princess Lagoon scramble & rocky low-tide beaches)", "done": false, "doneBy": null, "updatedAt": 1796385600000 },
-    { "id": "kr-pk-4", "text": "DEET/Picaridin mosquito repellent spray & aloe after-sun gel", "done": false, "doneBy": null, "updatedAt": 1796385600000 },
-    { "id": "kr-pk-5", "text": "Waterproof phone pouch & personal snorkel mask (optional)", "done": false, "doneBy": null, "updatedAt": 1796385600000 }
+    { "id": "kr-pk-1", "text": "10L waterproof dry bag (essential for longtail boats, Hong Lagoon & plankton swim)", "packed": false, "done": false, "doneBy": null, "updatedAt": 1796385600000 },
+    { "id": "kr-pk-2", "text": "Reef-safe SPF 50+ sunscreen & polarized sunglasses", "packed": false, "done": false, "doneBy": null, "updatedAt": 1796385600000 },
+    { "id": "kr-pk-3", "text": "Water shoes / reef sandals (Princess Lagoon scramble & rocky low-tide beaches)", "packed": false, "done": false, "doneBy": null, "updatedAt": 1796385600000 },
+    { "id": "kr-pk-4", "text": "DEET/Picaridin mosquito repellent spray & aloe after-sun gel", "packed": false, "done": false, "doneBy": null, "updatedAt": 1796385600000 },
+    { "id": "kr-pk-5", "text": "Waterproof phone pouch & personal snorkel mask (optional)", "packed": false, "done": false, "doneBy": null, "updatedAt": 1796385600000 }
   ],
   "vegZones": [
     {

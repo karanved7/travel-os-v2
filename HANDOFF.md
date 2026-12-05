@@ -8,16 +8,16 @@
 - `functions/api/sync.js`, `functions/api/events.js`, `functions/api/connectors.js`, `scripts/dev-server.mjs` — Multi-trip seeding/auto-upgrade and permission-gated `/api/connectors` endpoint.
 - `public/index.html`, `public/styles.css`, `public/sw.js` — 6-tab navigation (`Board`, `Days`, `Pack`, `Stays`, `Kit`, `AI & Apps`), `#quick-trip-strip`, `#view-pack`, and `travel-os-shell-v4` SW cache.
 
-## [/] Partially Modified Files
+## [x] Previously Partial Files (completed 2026-12-05)
 - `public/app.mjs`:
   - **Done**: Added `ensureWorkspaceUpgraded`, `getTripRateConfig`, `commitWorkspaceV2`, `renderQuickTripStrip`, `renderPackView`, `openSmartSuggestModal`, `toggleConnectorPermission`, `syncLiveConnectorsNow`, `handleParseVoucherSubmit`, `bindV2Events`, dynamic `updateCurrencyInputs`, and upgraded `renderOsView` + `renderActiveTab` + `renderAll`.
-  - **Remaining**:
+  - **Completed 2026-12-05**:
     1. Update top imports (`1–25`) to import `createBaku2027Trip`, `createAntalya2027Trip`, and v2 `engine.mjs` helpers, plus `loadWorkspace` / `DEFAULT_PREFS`.
     2. Update `renderTopBar` (`nav-pk-badge`/`bt-pk-badge`), Pool cards, `renderMatrixDayRow`, and `renderDayCard` to include `✨` quick AI-replace/edit buttons.
     3. Update `renderBookingsView` (`.ics` export shortcut) and `renderVegAndKitView` (dynamic `getTripRateConfig(trip)` FX converter).
 
 ## [ ] Ordered Backlog Before & Including Live Cloudflare Deployment
-1. [ ] Finish the 3 remaining edits in `public/app.mjs` and run `node --check` on all `.js`/`.mjs` files.
+1. [x] Finish the 3 remaining edits in `public/app.mjs` and run `node --check` on all `.js`/`.mjs` files. Also fixed `updateCurrencyFrom` → `updateCurrencyInputs` and normalized seeded `packingExtras` (`packed` + `done`).
 2. [ ] Update `tests/engine.test.mjs` (Krabi booking count `11` -> `13` + v2 unit/API tests) and run `npm test`.
 3. [ ] Restart `npm run dev` and verify mobile UI (`390x844`) across all 6 tabs.
 4. [ ] Set `CLOUDFLARE_API_TOKEN` (and optional `CLOUDFLARE_ACCOUNT_ID`) and run `npm run deploy` (or `npx wrangler pages deploy public --project-name travel-os --branch main`).

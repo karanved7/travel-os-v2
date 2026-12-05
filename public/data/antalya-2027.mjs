@@ -443,10 +443,10 @@ export function createAntalya2027Trip() {
       { id: 'ant-td-4', text: 'Confirm late check-out / baggage hold at Holiday Inn Lara on May 18 if evening flight', tag: 'Hotel', owner: 'Karan', done: false, doneBy: null, updatedAt: ts }
     ],
     packingExtras: [
-      { id: 'ant-pk-1', text: 'Swimwear & quick-dry microfiber towel for Phaselis & Mediterranean coves', done: false, doneBy: null, updatedAt: ts },
-      { id: 'ant-pk-2', text: 'Light packable fleece/windbreaker for 2,365m Mt. Tahtalı summit', done: false, doneBy: null, updatedAt: ts },
-      { id: 'ant-pk-3', text: 'Sun hat, high-SPF sunscreen & grippy sandals for Perge/Aspendos ruins', done: false, doneBy: null, updatedAt: ts },
-      { id: 'ant-pk-4', text: 'Contactless Visa/Apple Pay + ~1,500 TRY cash for Gözleme stands & local buses', done: false, doneBy: null, updatedAt: ts }
+      { id: 'ant-pk-1', text: 'Swimwear & quick-dry microfiber towel for Phaselis & Mediterranean coves', packed: false, done: false, doneBy: null, updatedAt: ts },
+      { id: 'ant-pk-2', text: 'Light packable fleece/windbreaker for 2,365m Mt. Tahtalı summit', packed: false, done: false, doneBy: null, updatedAt: ts },
+      { id: 'ant-pk-3', text: 'Sun hat, high-SPF sunscreen & grippy sandals for Perge/Aspendos ruins', packed: false, done: false, doneBy: null, updatedAt: ts },
+      { id: 'ant-pk-4', text: 'Contactless Visa/Apple Pay + ~1,500 TRY cash for Gözleme stands & local buses', packed: false, done: false, doneBy: null, updatedAt: ts }
     ],
     vegZones: [
       {
