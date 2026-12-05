@@ -674,3 +674,35 @@ test('a phone can push just the trips it changed; an empty catch-up push writes 
   await syncPost({ env, request: new Request('http://x/api/sync', { method: 'POST', body: JSON.stringify({ workspace: res.workspace }) }) });
   assert.equal(puts, before + 1, 'no KV write when nothing changed');
 });
+
+test('round 6: flights, check-in, rough sea, now/next, activity packing, share text, tides', () => {
+  const t = createKrabi2026Trip();
+  const legs = E.flightLegs(t);
+  assert.ok(legs.some((f) => f.date === '2026-12-24' && f.time === '12:00' && f.from === 'KBV'));
+  assert.ok(E.tripRisks(t, '2026-12-23').some((r) => r.kind === 'checkin' && /KBV → DXB/.test(r.text)));
+  assert.ok(!E.tripRisks(t, '2026-12-20').some((r) => r.kind === 'checkin'));
+  // rough sea on the Hong Island day
+  const hongDay = Object.values(t.stops).find((s) => /^Hong Island/.test(s.title)).day;
+  assert.ok(E.tripRisks(t, '2026-12-05', {}, { [hongDay]: { highs: [], lows: [], waveMax: 2.3 } }).some((r) => r.kind === 'sea'));
+  // now / next on Sat 12
+  const x = E.nowNext(t, '2026-12-12', 9, 0);
+  assert.match(x.now.title, /Ao Thalane/);
+  assert.ok(x.next);
+  assert.equal(E.nowNext(t, '2026-12-24', 8, 0).airportBy, '09:30');
+  assert.equal(E.nowNext(t, '2026-12-05', 9, 0), null);
+  const pack = E.activityPacking(t, { corePackingList: [] }).map((p) => p.text).join(' | ');
+  assert.match(pack, /Trail shoes/);
+  assert.match(pack, /Seasickness/);
+  const share = E.dayShareText(t, 5);
+  assert.match(share, /Day 5/);
+  assert.match(share, /07:30\s+Longtail to Railay/);
+  assert.match(share, /google\.com\/maps\/dir/);
+  // tides: a simple sine over 2 days gives two highs and lows a day
+  const time = []; const lvl = []; const wave = [];
+  for (let h = 0; h < 48; h++) { time.push(`2026-12-12T${String(h % 24).padStart(2, '0')}:00`.replace('2026-12-12', h < 24 ? '2026-12-12' : '2026-12-13')); lvl.push(Math.sin((h / 12.4) * 2 * Math.PI)); wave.push(0.5 + h / 100); }
+  const m = E.marineByDay(t, { time, sea_level_height_msl: lvl, wave_height: wave });
+  assert.equal(m[2].highs.length, 2);
+  assert.ok(m[2].lows.length >= 1);
+  assert.ok(m[3].waveMax > 0.9);
+  assert.ok(E.marineUrl(t, t.geo, '2026-12-05').includes('sea_level_height_msl'));
+});

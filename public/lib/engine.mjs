@@ -648,16 +648,49 @@ export function dishPlan(trip) {
 const DIVE = /scuba|dive|diving|snorkel(?!ing tour)/i;
 const DIVE_ONLY = /scuba|\bdives?\b|diving/i;
 const HIKE = /hike|trek|summit|crest|trolltunga/i;
+const BOAT_DAY = /boat|longtail|speedboat|ferry|island|scuba|dive|snorkel|kayak|sunrise tour|plankton|cruise/i;
+
+/** Flights in the trip's bookings with a departure time: "11 Dec 01:40 DXB → 11:00 KBV · 24 Dec 12:00 KBV → …". */
+export function flightLegs(trip) {
+  const out = [];
+  const year0 = Number(String(trip?.startDate || '').slice(0, 4)) || new Date().getFullYear();
+  const startMonth = Number(String(trip?.startDate || '').slice(5, 7)) || 1;
+  for (const b of trip?.bookings || []) {
+    if (b.kind !== 'flight' || /cancel/i.test(b.status || '')) continue;
+    const re = /(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{1,2}:\d{2})\s+([A-Z]{3})\s*(?:→|->|-)\s*(?:\d{1,2}:\d{2}\s+)?([A-Z]{3})/g;
+    let m;
+    while ((m = re.exec(String(b.dates || '')))) {
+      const mon = MONTHS[m[2].toLowerCase()];
+      if (!mon) continue;
+      const year = mon < startMonth - 2 ? year0 + 1 : year0;
+      const date = `${year}-${String(mon).padStart(2, '0')}-${String(Number(m[1])).padStart(2, '0')}`;
+      const who = String(b.service || '').split('·')[1]?.trim();
+      out.push({ bookingId: b.id, date, time: m[3], from: m[4], to: m[5], label: `${m[4]} → ${m[5]}${who ? ` (${who})` : ''}` });
+    }
+  }
+  return out.sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
+}
 const FLIGHT = /\bflight\b|\bfly\b|flies|\bFZ ?\d|\bEK ?\d|airport|KBV|DXB/i;
 /**
  * Only things that can break the trip: flying too soon after diving, a night with no bed,
  * a cancel/choose deadline about to pass, an overdue must-do task, a hard hike stacked on a dive day,
  * and heavy rain forecast on a top must-do. Max 4, most urgent first.
  */
-export function tripRisks(trip, todayYmd, wx = {}) {
+export function tripRisks(trip, todayYmd, wx = {}, sea = {}) {
   const out = [];
   const n = tripDayCount(trip);
   if (!trip || !n) return out;
+  // 0. Online check-in window (flydubai and most airlines: 48 h to 75 min before departure).
+  for (const f of flightLegs(trip)) {
+    if (f.date !== todayYmd && f.date !== addDays(todayYmd, 1)) continue;
+    out.push({ level: 'high', kind: 'checkin', bookingId: f.bookingId, text: `Check in online for ${f.label}${f.time ? ` (${formatYmd(f.date)} ${f.time})` : ''}: opens 48 h before, closes 75 min before.` });
+  }
+  // 0b. Rough sea on a boat day (boats get cancelled or it is miserable above ~1.8 m waves).
+  for (const [d, m] of Object.entries(sea || {})) {
+    if (!(m?.waveMax >= 1.8)) continue;
+    const boat = dayStops(trip, Number(d)).find((s) => !s.done && BOAT_DAY.test(s.title));
+    if (boat && dayYmd(trip, Number(d)) >= todayYmd) out.push({ level: 'high', kind: 'sea', day: Number(d), text: `Waves up to ${m.waveMax.toFixed(1)} m on ${dayLabel(trip, Number(d))} (${boat.title.split(':')[0]}). Boats may cancel: confirm with the operator and keep a land plan.` });
+  }
   // 1. Flying after diving (DAN: 18 h after multiple dives; we flag a flight the same or next day).
   for (let d = 1; d <= n; d++) {
     const dives = dayStops(trip, d).filter((s) => DIVE_ONLY.test(s.title) && !/pool/i.test(s.title));
@@ -699,14 +732,14 @@ export function tripRisks(trip, todayYmd, wx = {}) {
   }
   // 5. Overdue to-dos.
   const late = (trip.todos || []).filter((x) => !x.done && x.due && x.due < todayYmd);
-  if (late.length) out.push({ level: 'high', kind: 'overdue', text: `${late.length} overdue: ${late[0].text}${late.length > 1 ? ` (+${late.length - 1} more)` : ''}`, todoId: late[0].id });
+  if (late.length) out.push({ level: 'high', kind: 'overdue', text: `${late.length} overdue: ${late[0].text.length > 60 ? `${late[0].text.slice(0, 58).replace(/[\s,(]+\S*$/, "")}…` : late[0].text}${late.length > 1 ? ` (+${late.length - 1} more)` : ''}`, todoId: late[0].id });
   // 6. Heavy rain on a top must-do in the forecast.
   for (const [d, w] of Object.entries(wx || {})) {
     if (dayYmd(trip, Number(d)) < todayYmd || w.rain < 70) continue;
     const top = dayStops(trip, Number(d)).find((s) => Number(s.score?.must) >= 5 && !s.done && /hike|island|tour|beach|boat|dive|scuba|climb|viewpoint|lagoon|sunrise/i.test(s.title));
     if (top) out.push({ level: 'high', kind: 'rain', day: Number(d), text: `${w.rain}% rain forecast for ${top.title} (${dayLabel(trip, Number(d))}). Consider swapping days.` });
   }
-  const rank = { deadline: 0, 'dive-fly': 1, 'no-bed': 2, overdue: 3, 'hike-dive': 4, rain: 5 };
+  const rank = { checkin: 0, deadline: 1, 'dive-fly': 2, sea: 3, 'no-bed': 4, overdue: 5, 'hike-dive': 6, rain: 7 };
   return out.sort((a, b) => rank[a.kind] - rank[b.kind]).slice(0, 4);
 }
 
@@ -1117,7 +1150,99 @@ export function weatherPacking(wx, ws, trip) {
   return out;
 }
 
+/** What the planned activities need, minus what is already on the lists. */
+export function activityPacking(trip, ws) {
+  const have = [...(ws?.corePackingList || []), ...(trip?.packingExtras || [])].map((x) => String(x.text).toLowerCase()).join(' | ');
+  const stops = liveStops(trip).filter((s) => s.day != null);
+  const text = stops.map((s) => s.title).join(' | ');
+  const out = [];
+  const add = (re, item, why, haveRe) => { if (re.test(text) && !haveRe.test(have)) out.push({ text: item, why }); };
+  add(/scuba|dive|snorkel/i, 'Reef-safe sunscreen', 'Dives and snorkelling', /reef|sunscreen|spf/);
+  add(/scuba|dive|snorkel|island|boat/i, 'Rash guard / UV swim top', 'Hours in the water and on boats', /rash|swim top|uv shirt/);
+  add(/boat|island|ferry|speedboat|sunrise tour/i, 'Seasickness tablets', 'Boat days', /seasick|motion|dramamine|avomine/);
+  add(/longtail|island|lagoon|railay|kayak/i, 'Water shoes or sport sandals', 'Wet landings and sharp rocks', /water shoe|reef shoe|sandal|aqua/);
+  add(/hike|crest|trek|summit|viewpoint/i, 'Trail shoes with grip', 'Steep, muddy trails', /trail|hiking shoe|sneaker|trainer|boots/);
+  add(/hike|crest|trek|summit/i, '1.5–2 L water bottle each', 'No water on the trail', /bottle|hydration|camelbak/);
+  add(/climb/i, 'Light sports clothes for climbing', 'Rock climbing course', /sports|gym|activewear|leggings/);
+  add(/kayak|mangrove|sunrise|jungle|emerald/i, 'Insect repellent', 'Mangroves and forest at dawn', /repellent|mosquito|deet|odomos/);
+  add(/sunrise/i, 'Head torch / phone torch', 'Dark walk up before sunrise', /torch|headlamp|flashlight/);
+  add(/temple|wat |mosque|church|cathedral/i, 'Scarf or cover for shoulders and knees', 'Temple and mosque dress codes', /scarf|sarong|shawl|cover/);
+  return out;
+}
+
+/** A day as plain text for WhatsApp: times, stops, stay and the Maps route. */
+export function dayShareText(trip, dayNum) {
+  const stops = dayStops(trip, dayNum);
+  const base = String(trip.days?.[dayNum]?.base || '').split(' · ')[0];
+  const lines = [`${trip.flag || ''} ${trip.name} · ${dayLabel(trip, dayNum)} (Day ${dayNum})${base ? ` · ${base}` : ''}`.trim()];
+  for (const s of stops) lines.push(`${s.time || (s.when ? WHEN_LABEL[s.when] : '') || '•'}  ${s.title}${s.cash ? ` (${s.cash})` : ''}`);
+  if (stops.length) lines.push('', `Route: ${dayRouteUrl(trip, dayNum)}`);
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------- tides & waves (Open-Meteo marine, free)
+export function marineUrl(trip, geo, todayYmd) {
+  if (!trip || !geo || !Number.isFinite(geo.lat) || !Number.isFinite(geo.lon)) return null;
+  const last = addDays(todayYmd, 7);
+  const start = trip.startDate > todayYmd ? trip.startDate : todayYmd;
+  const end = trip.endDate < last ? trip.endDate : last;
+  if (start > end) return null;
+  const tz = encodeURIComponent(trip.timezone || 'auto');
+  return `https://marine-api.open-meteo.com/v1/marine?latitude=${geo.lat.toFixed(3)}&longitude=${geo.lon.toFixed(3)}&hourly=sea_level_height_msl,wave_height&timezone=${tz}&start_date=${start}&end_date=${end}`;
+}
+/** Hourly marine data → per trip day: high/low tide times and the biggest wave. */
+export function marineByDay(trip, hourly) {
+  const out = {};
+  const times = hourly?.time || [];
+  const lvl = hourly?.sea_level_height_msl || [];
+  const wave = hourly?.wave_height || [];
+  times.forEach((iso, i) => {
+    const date = String(iso).slice(0, 10);
+    const d = diffDays(trip.startDate, date) + 1;
+    if (d < 1 || d > tripDayCount(trip)) return;
+    const o = (out[d] = out[d] || { highs: [], lows: [], waveMax: 0 });
+    if (Number.isFinite(wave[i])) o.waveMax = Math.max(o.waveMax, wave[i]);
+    const a = lvl[i - 1];
+    const b = lvl[i];
+    const c = lvl[i + 1];
+    if (![a, b, c].every(Number.isFinite)) return;
+    const hhmm = String(iso).slice(11, 16);
+    if (b > a && b >= c) o.highs.push(hhmm);
+    else if (b < a && b <= c) o.lows.push(hhmm);
+  });
+  return out;
+}
+export const TIDE_STOP = /kayak|longtail|lagoon|snorkel|railay|thalane|island|plankton|phra nang|tonsai|beach walk/i;
+
 // ---------------------------------------------------------------- "tomorrow" & route
+/**
+ * Right now on a trip day: the next stop not done (by clock time when known), how long to get there,
+ * when to leave, cash to carry and where to eat nearby. Also a flight today with a leave-for-airport time.
+ */
+export function nowNext(trip, todayYmd, hour = 12, minute = 0) {
+  const n = tripDayCount(trip);
+  const d = diffDays(trip.startDate, todayYmd) + 1;
+  if (!trip || d < 1 || d > n) return null;
+  const stops = dayStops(trip, d);
+  const nowMin = hour * 60 + minute;
+  const mins = (s) => { const m = String(s.time || '').match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+  const open = stops.filter((s) => !s.done);
+  // "Now" = the latest open stop whose clock time has passed (within 3 h); "next" = the open stop after it.
+  let nowStop = null;
+  for (const s of open) { const t = mins(s); if (t != null && t <= nowMin && nowMin - t <= 180) nowStop = s; }
+  const after = nowStop ? open.slice(open.indexOf(nowStop) + 1) : open;
+  const next = after.find((s) => mins(s) == null || mins(s) >= nowMin - 15) || after[0] || null;
+  const legs = dayLegs(trip, d);
+  const food = dayFood(trip, d);
+  const flight = flightLegs(trip).find((f) => f.date === todayYmd);
+  let airportBy = '';
+  if (flight) {
+    const t = mins(flight) - 150; // 2 h before an international flight + ~30 min to the airport
+    if (t > 0) airportBy = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+  }
+  return { day: d, now: nowStop, next, leg: next ? legs[next.id] || null : null, left: open.length, total: stops.length, eat: food.eat[0] || null, flight: flight || null, airportBy };
+}
+
 /** What to know the evening before a day: first start, cash to carry, deadlines. */
 export function dayBrief(trip, dayNum) {
   if (!trip || dayNum < 1 || dayNum > tripDayCount(trip)) return null;

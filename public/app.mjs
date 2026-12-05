@@ -418,9 +418,28 @@ function scoreEditor(score, attr) {
     </div></details>`;
 }
 
+function renderNow(t) {
+  const n = today(t);
+  const x = E.nowNext(t, n.ymd, n.hour ?? 12, n.minute ?? 0);
+  if (!x || (!x.next && !x.now && !x.flight)) return '';
+  const line = (label, s) => (s ? `<div class="now-line"><span class="now-label">${label}</span><button class="link-btn now-stop" data-act="open-stop" data-id="${esc(s.id)}">${esc(s.title)}</button>${s.time ? `<span class="muted small">${esc(s.time)}</span>` : ''}</div>` : '');
+  const bits = [];
+  if (x.leg) bits.push(`${x.leg.how === 'longtail' ? '🛶' : x.leg.how === 'ferry' ? '⛴️' : x.leg.how === 'boat' ? '🚤' : '🚕'} ~${x.leg.min} min${x.leg.leaveBy ? `, leave by <b>${x.leg.leaveBy}</b>` : ''}`);
+  if (x.next?.cash) bits.push(`💵 ${esc(x.next.cash)}`);
+  if (x.eat) bits.push(`🥗 <button class="link-btn" data-act="place" data-id="${esc(x.eat.id)}">${esc(String(x.eat.name).split(' (')[0])}</button>`);
+  const key = (x.next?.intel || []).find((i) => i.key);
+  return `<div class="card now-card">
+    <div class="now-head"><span>Day ${x.day} · ${x.total - x.left}/${x.total} done</span>${x.next && !x.next.noMap ? `<a class="btn btn-sm" href="${esc(E.mapsSearchUrl(t, x.next))}" target="_blank" rel="noopener">Go ↗</a>` : ''}</div>
+    ${x.flight ? `<div class="now-line"><span class="now-label">Flight</span><span>${esc(x.flight.label)} ${esc(x.flight.time)}${x.airportBy ? ` · leave for the airport by <b>${x.airportBy}</b>` : ''}</span></div>` : ''}
+    ${line('Now', x.now)}${line('Next', x.next)}
+    ${bits.length ? `<div class="now-bits">${bits.join('<span class="dot">·</span>')}</div>` : ''}
+    ${key ? `<div class="now-tip">💡 ${esc(key.tip)}</div>` : ''}
+  </div>`;
+}
+
 function renderRisks(risks) {
   if (!risks.length) return '';
-  const icon = { deadline: '⏰', 'dive-fly': '✈️', 'no-bed': '🛏', overdue: '📋', 'hike-dive': '⚠️', rain: '🌧️' };
+  const icon = { checkin: '🎫', deadline: '⏰', 'dive-fly': '✈️', sea: '🌊', 'no-bed': '🛏', overdue: '📋', 'hike-dive': '⚠️', rain: '🌧️' };
   return `<div class="card risks"><div class="risks-head">Heads-up</div>${risks.map((r) => `<button class="risk" data-act="risk" data-kind="${r.kind}" data-booking="${esc(r.bookingId || '')}" data-day="${r.day || ''}"><span>${icon[r.kind] || '⚠️'}</span><span class="grow">${esc(r.text)}</span><span class="go">›</span></button>`).join('')}</div>`;
 }
 
@@ -437,8 +456,9 @@ function renderTripInfo(t) {
 function renderPlan(t) {
   const { ymd: now, hour } = today(t);
   const { upcoming, past } = E.orderedDays(t, now);
-  const risks = E.tripRisks(t, now, tripWx(t));
-  let html = renderRisks(risks) + renderTripInfo(t);
+  const sea = tripSea(t);
+  const risks = E.tripRisks(t, now, tripWx(t), sea);
+  let html = renderRisks(risks) + renderNow(t) + renderTripInfo(t);
 
   const open = (t.bookings || []).filter(E.isOpenBooking);
   const riskShowsBookings = risks.some((r) => r.bookingId);
@@ -463,7 +483,7 @@ function renderPlan(t) {
   const tips = E.weatherAdvice(t, wx, now);
   let prevBase = '';
   for (let d = 1; d <= n; d++) {
-    if (upcoming.includes(d)) html += renderDay(t, d, E.dayStatus(t, d, now), prevBase, now, wx, tips);
+    if (upcoming.includes(d)) html += renderDay(t, d, E.dayStatus(t, d, now), prevBase, now, wx, tips, sea);
     prevBase = baseOf(t, d) || prevBase;
   }
 
@@ -495,7 +515,7 @@ function renderBrief(t, d) {
     </div>`;
 }
 
-function renderDay(t, d, status, prevBase, now, wx = {}, tips = []) {
+function renderDay(t, d, status, prevBase, now, wx = {}, tips = [], sea = {}) {
   const stops = E.dayStops(t, d);
   const w = wx[d];
   const wxChip = w ? `<span class="wx" title="${esc(w.label)}">${w.icon} ${w.max}°${w.rain >= 20 ? ` · ${w.rain}%` : ''}</span>` : '';
@@ -513,7 +533,10 @@ function renderDay(t, d, status, prevBase, now, wx = {}, tips = []) {
   const sym = t.currencyRates?.symbol || '';
   const estPill = `<button class="pill pill-btn" data-act="day-budget" data-day="${d}" title="Estimated spend this day">≈ ${sym}${fmtNum(est.total)}</button>`;
   const sunPill = sun && stops.some((s) => /sunrise|sunset/i.test(`${s.title} ${s.time} ${s.when}`)) ? `<span class="pill">🌅 ${sun.sunrise} · 🌇 ${sun.sunset}</span>` : '';
-  const sub = `<div class="day-sub">${showBase ? `<span>${base.includes('→') ? '🧳' : '🛏'} ${esc(base)}</span>` : ''}${notes.map((x) => `<span class="pill">${esc(x)}</span>`).join('')}${sunPill}${estPill}</div>`;
+  const tide = (sea || {})[d];
+  const tidePill = tide && (tide.highs.length || tide.lows.length) && stops.some((s) => E.TIDE_STOP.test(s.title))
+    ? `<span class="pill" title="Tide (approximate)">🌊 High ${tide.highs.join(', ') || '–'} · Low ${tide.lows.join(', ') || '–'}</span>` : '';
+  const sub = `<div class="day-sub">${showBase ? `<span>${base.includes('→') ? '🧳' : '🛏'} ${esc(base)}</span>` : ''}${notes.map((x) => `<span class="pill">${esc(x)}</span>`).join('')}${sunPill}${tidePill}${estPill}</div>`;
   return `
     <article class="card day ${status === 'today' ? 'is-today' : ''}" data-zone="day" data-day="${d}">
       <div class="day-head">
@@ -521,6 +544,7 @@ function renderDay(t, d, status, prevBase, now, wx = {}, tips = []) {
         ${wxChip}${pill}
         <button class="icon-btn" data-act="add-stop" data-day="${d}" aria-label="Add a stop" title="Add a stop">${icon.plus}</button>
         ${stops.length ? `<a class="icon-btn" href="${esc(E.dayRouteUrl(t, d))}" target="_blank" rel="noopener" aria-label="Route this day in Google Maps" title="Route this day">${icon.route}</a>` : ''}
+        ${stops.length ? `<button class="icon-btn" data-act="share-day" data-day="${d}" aria-label="Share this day" title="Share this day">↗︎</button>` : ''}
       </div>
       ${sub}${tipHtml}
       <div class="day-body">${rows || '<div class="empty">Nothing planned yet. Tap + or drag an idea here.</div>'}</div>
@@ -745,9 +769,10 @@ function renderPack(t) {
   const total = core.length + extras.length;
   const packed = core.filter((x) => x.packed).length + extras.filter((x) => x.done).length;
   html += `<div class="section-label">Packed ${packed}/${total}</div><div class="progress" style="margin:0 4px 12px"><i style="width:${total ? Math.round((packed / total) * 100) : 0}%"></i></div>`;
-  const wxPack = E.weatherPacking(tripWx(t), ws, t);
+  const wxPack = [...E.weatherPacking(tripWx(t), ws, t).map((x) => ({ ...x, icon: '🌦️' })), ...E.activityPacking(t, ws).map((x) => ({ ...x, icon: '🎒' }))]
+    .filter((x, i, all) => all.findIndex((y) => y.text === x.text) === i);
   if (wxPack.length) {
-    html += `<div class="section-label">The forecast suggests</div><div class="card">${wxPack.map((x) => `<div class="item"><span style="width:24px;text-align:center">🌦️</span><div class="grow"><div class="item-title">${esc(x.text)}</div><div class="item-meta">${esc(x.why)}</div></div><button class="btn btn-sm" data-act="wx-pack" data-text="${esc(x.text)}">+ Add</button></div>`).join('')}</div>`;
+    html += `<div class="section-label">Your plan and the forecast suggest</div><div class="card">${wxPack.map((x) => `<div class="item"><span style="width:24px;text-align:center">${x.icon}</span><div class="grow"><div class="item-title">${esc(x.text)}</div><div class="item-meta">${esc(x.why)}</div></div><button class="btn btn-sm" data-act="wx-pack" data-text="${esc(x.text)}">+ Add</button></div>`).join('')}</div>`;
   }
   html += `<div class="section-label">For ${esc(t.name)}</div><div class="card">
     ${extras.map((x) => `<div class="item ${x.done ? 'is-done' : ''}">
@@ -1334,6 +1359,12 @@ document.addEventListener('click', (ev) => {
       break;
     }
     case 'day-budget': dayBudgetSheet(Number(el.dataset.day)); break;
+    case 'share-day': {
+      const text = E.dayShareText(t, Number(el.dataset.day));
+      if (navigator.share) navigator.share({ text }).catch(() => {});
+      else navigator.clipboard?.writeText(text).then(() => toast('Day copied: paste it in WhatsApp'), () => toast('Could not copy'));
+      break;
+    }
     case 'day-budget-save': {
       const b = {};
       document.querySelectorAll('#sheet-body [data-bud]').forEach((i) => { b[i.dataset.bud] = i.value; });
@@ -1863,6 +1894,10 @@ function tripWx(t) {
   if (!c?.daily) return {};
   return E.weatherByDay(t, c.daily);
 }
+function tripSea(t) {
+  const c = wxCache(t.id);
+  return c?.marine ? E.marineByDay(t, c.marine) : {};
+}
 const wxLoading = new Set();
 async function loadWeather(t = trip(), force = false) {
   if (!t || wxLoading.has(t.id) || !navigator.onLine) return;
@@ -1882,7 +1917,10 @@ async function loadWeather(t = trip(), force = false) {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    localStorage.setItem(wxKey(t.id), JSON.stringify({ geo, fetchedAt: Date.now(), forStart: t.startDate, daily: data.daily || null }));
+    let marine = null;
+    const murl = E.marineUrl(t, geo, today(t).ymd);
+    if (murl) { try { const mr = await fetch(murl); if (mr.ok) marine = (await mr.json()).hourly || null; } catch { /* inland or offline */ } }
+    localStorage.setItem(wxKey(t.id), JSON.stringify({ geo, fetchedAt: Date.now(), forStart: t.startDate, daily: data.daily || null, marine }));
     softRender();
   } catch {
     // Offline or blocked: keep whatever forecast we had.
