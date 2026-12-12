@@ -7,7 +7,7 @@ export const KRABI_SEED_TS = 1796083200000;
 
 // Bump when the plan below changes: the server then refreshes the live copy once
 // (stops and bookings nobody has edited by hand), so phones pick up the new plan.
-export const KRABI_SEED_VERSION = 9;
+export const KRABI_SEED_VERSION = 10;
 
 export const KRABI_PLAN_TEXT = `# Krabi & Koh Phi Phi
 Fri, 11 Dec 2026 (Holiday Inn Ao Nang): KBV arrival (11:00) → Check in, nap & pool (afternoon) → Monkey Trail (16:30) → Ao Nang Beach (sunset) → Ao Nang Night Market (night)
@@ -228,9 +228,14 @@ const INTEL = [
   ['Hong Island', [
     { tip: '300 THB park fee in cash, not in the tour price. Ask the operator for a vegan lunch box when booking. Early-bird tours beat the crowds at the lagoon.', src: 'https://happytovisit.com/hong-islands-one-day-tour-from-krabi/', key: true }
   ]],
+  ['Ferry to Phi Phi', [
+    { tip: 'From Ao Nang (Nopparat Thara pier): Ao Nang Princess ferry 09:30, ~2 h, ~฿650 with hotel pickup; or speedboats 10:10 / 12:00 / 14:40, ~50 min, ~฿860. Cash ฿20 Tonsai pier fee on arrival.', src: 'https://www.visitthailandtoday.com/guides/krabi-to-koh-phi-phi', key: true },
+    { tip: 'Mid-Dec forecast for the Andaman coast: scattered thundershowers, waves ~1 m but above 2 m in storms. Pick a morning boat and check the wave alert on the day.', src: 'https://www.tmd.go.th/en/forecast/sevenday' }
+  ]],
   ['Sunrise tour', [
     { tip: 'Maya Bay: about 400 THB, no swimming in the bay, roughly an hour per group. Leaving Phi Phi before 08:00 beats the mainland boats that arrive 10:00–11:30.', src: 'https://www.nomadotravel.app/en/attractions/maya-bay-krabi', key: true },
-    { tip: 'Open 07:00–18:00 in timed rounds of up to an hour, max 375 people ashore. Boats moor at Loh Samah and you walk a boardwalk in; snorkelling is at Pileh Lagoon instead.', src: 'https://www.siamtourandrealty.com/thailand-island-closures-2026-2027/' }
+    { tip: 'Open 07:00–18:00 in timed rounds of up to an hour, max 375 people ashore. Boats moor at Loh Samah and you walk a boardwalk in; snorkelling is at Pileh Lagoon instead.', src: 'https://www.siamtourandrealty.com/thailand-island-closures-2026-2027/' },
+    { tip: 'Monkey Beach: no feeding (fines from ฿5,000) and keep bags zipped, the monkeys grab things.', src: 'https://www.tripthaitour.com/blog/krabi-phi-phi-island-tour' }
   ]],
   ['Emerald Pool', [
     { tip: 'About 400 THB entry. Taxi is ~2,500 THB return, so a shared tour or scooter is cheaper solo. Go early, before tour buses. No swimming in the Blue Pool.', src: 'https://thailandmagazine.com/krabi/see-do/emerald-pool/', key: true }
